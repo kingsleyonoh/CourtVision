@@ -9,7 +9,7 @@ import json
 from datetime import datetime
 from train_minutes import load_models as load_minutes_models, predict_minutes
 from train_stats import load_stats_model, predict_stats, create_prediction_features
-from features import load_player_positions, calculate_missing_usage
+from features import load_player_positions, calculate_missing_usage, build_training_features
 
 
 class ScenarioEngine:
@@ -25,7 +25,25 @@ class ScenarioEngine:
         self.stats_model = load_stats_model()
         self.positions_map = load_player_positions()
         
-        print("✓ Models loaded")
+        # Load features
+        print("Loading player features...")
+        self.features_df = build_training_features(db_path)
+        
+        print("✓ Models and features loaded")
+    
+    def load_active_players(self, active_players_path='data/active_players.json'):
+        """
+        Load active players from TheOddsAPI fetch.
+        Returns empty set if file doesn't exist (graceful degradation).
+        """
+        import json
+        try:
+            with open(active_players_path, 'r') as f:
+                data = json.load(f)
+            return set(data['players'])
+        except FileNotFoundError:
+            print(f"  Warning: {active_players_path} not found, skipping active player filter")
+            return set()  # Return empty set = no filtering
     
     def prepare_player_features(self, player_data):
         """
@@ -72,6 +90,12 @@ class ScenarioEngine:
             self.minutes_regressor
         )
         
+        # --- GHOST PLAYER FILTER ---
+        # If projected for less than 20 minutes, skip prediction
+        # This filters out bench players who won't get meaningful playing time
+        if minutes_pred[0] < 20.0:
+            return None
+        
         # Predict stats
         position = self.positions_map.get(player_data['name'], 'Wing')
         X_stats = create_prediction_features(
@@ -107,8 +131,12 @@ class ScenarioEngine:
         
         for player in roster:
             pred = self.predict_player_performance(player)
+            if pred is None:
+                continue
+                
             pred['player'] = player['name']
             pred['scenario'] = 'BASE'
+            pred['game_time'] = player.get('game_time', '')
             predictions.append(pred)
         
         return pd.DataFrame(predictions)
@@ -158,9 +186,13 @@ class ScenarioEngine:
             
             # Predict with boosted usage
             pred = self.predict_player_performance(adjusted_player)
+            if pred is None:
+                continue
+                
             pred['player'] = player['name']
             pred['scenario'] = f'{injured_player_name}_OUT'
             pred['usage_boost'] = usage_boost
+            pred['game_time'] = player.get('game_time', '')
             predictions.append(pred)
         
         return pd.DataFrame(predictions)
@@ -228,6 +260,249 @@ class ScenarioEngine:
         
         return bets[['player', 'team', 'pts', 'line', 'edge', 'bet_type', 'scenario']]
 
+    def fetch_todays_games(self):
+        """
+        Fetch today's games from NBA API.
+        
+        Returns:
+            list: List of game dicts {home_team, away_team, game_id}
+        """
+        from nba_api.live.nba.endpoints import scoreboard
+        
+        print("Fetching today's schedule...")
+        try:
+            board = scoreboard.ScoreBoard()
+            games = board.games.get_dict()
+            
+            schedule = []
+            for game in games:
+                schedule.append({
+                    'game_id': game['gameId'],
+                    'home_team': game['homeTeam']['teamTricode'],
+                    'away_team': game['awayTeam']['teamTricode'],
+                    'game_time': game['gameTimeUTC']
+                })
+            
+            print(f"✓ Found {len(schedule)} games today")
+            return schedule
+            
+        except Exception as e:
+            print(f"Error fetching schedule: {e}")
+            return []
+
+    def get_team_roster_features(self, team_abbr, game_id=None):
+        """
+        Get features for ACTIVE players on a team's current roster.
+        
+        Args:
+            team_abbr: Team abbreviation (e.g., 'PHI')
+            game_id: Optional game ID (not used, kept for compatibility)
+            
+        Returns:
+            list: List of player feature dicts
+        """
+        # Fetch the CURRENT NBA roster for this team
+        active_players = None
+        try:
+            from nba_api.stats.endpoints import commonteamroster
+            from nba_api.stats.static import teams as nba_teams
+            
+            # Get team ID
+            all_teams = nba_teams.get_teams()
+            team_data = [t for t in all_teams if t['abbreviation'] == team_abbr]
+            
+            if team_data:
+                team_id = team_data[0]['id']
+                roster_data = commonteamroster.CommonTeamRoster(team_id=team_id, season='2024-25')
+                roster_df = roster_data.get_data_frames()[0]
+                active_players = roster_df['PLAYER'].tolist()
+                print(f"  Found {len(active_players)} players on {team_abbr} 2024-25 roster")
+            else:
+                print(f"  Warning: Could not find team ID for {team_abbr}")
+                
+        except Exception as e:
+            print(f"  Warning: Could not fetch roster for {team_abbr}: {e}")
+        
+        # Filter features for this team's most recent games (from historical data)
+        team_players = self.features_df[self.features_df['Team'] == team_abbr].copy()
+        
+        if len(team_players) == 0:
+            print(f"  No historical data found for {team_abbr}")
+            return []
+            
+        # Get latest game for each player (from 2023-24 season)
+        latest_games = team_players.sort_values('GameDate').groupby('PlayerName').tail(1)
+        
+        # If we have 2024-25 roster, filter to ONLY those players
+        # This ensures we predict for current roster, not historical ghosts
+        if active_players:
+            latest_games = latest_games[latest_games['PlayerName'].isin(active_players)]
+            print(f"  Matched {len(latest_games)} players with 2023-24 historical data")
+        
+        # No Minutes_Avg filter - let the model decide who will play
+        # The model's minutes prediction will naturally filter out bench/inactive players
+        
+        roster = []
+        for _, row in latest_games.iterrows():
+            roster.append({
+                'name': row['PlayerName'],
+                'avg_minutes': row['Minutes_Avg'],
+                'usg_avg': row['USG_Avg'],
+                'role': row['Role'],
+                'rest_days': row['Rest_Days'],
+                'is_home': row['Is_Home'],
+                'opponent_pace': row['Opponent_Pace'],
+                'games_played': row['Games_Played']
+            })
+        
+        return roster
+
+    def run_live_predictions(self):
+        """Run predictions for today's games"""
+        schedule = self.fetch_todays_games()
+        
+        if not schedule:
+            print("No games found for today.")
+            return
+        
+        all_predictions = []
+        
+        for game in schedule:
+            home = game['home_team']
+            away = game['away_team']
+            game_id = game['game_id']
+            print(f"\nProcessing {away} @ {home}...")
+            
+            # Get rosters (pass game_id to fetch LIVE active players)
+            home_roster = self.get_team_roster_features(home, game_id=game_id)
+            away_roster = self.get_team_roster_features(away, game_id=game_id)
+            
+            # Update context (Is_Home, Opponent_Pace)
+            # Note: Opponent_Pace ideally comes from the opponent's recent stats. 
+            # For now, we'll use the player's last stored Opponent_Pace as a proxy or default to 100.
+            # A better way would be to fetch team stats.
+            
+            game_time = game.get('game_time', '')
+
+            for p in home_roster:
+                p['is_home'] = 1
+                p['game_time'] = game_time
+                # p['opponent_pace'] = ... (Need team stats for this)
+            
+            for p in away_roster:
+                p['is_home'] = 0
+                p['game_time'] = game_time
+            
+            # Generate scenarios
+            # 1. Base Scenario (Current Roster)
+            home_preds = self.generate_base_scenario(home_roster)
+            away_preds = self.generate_base_scenario(away_roster)
+            
+            if not home_preds.empty:
+                home_preds['Team'] = home
+                home_preds['Opponent'] = away
+                all_predictions.append(home_preds)
+                
+            if not away_preds.empty:
+                away_preds['Team'] = away
+                away_preds['Opponent'] = home
+                all_predictions.append(away_preds)
+
+            # 2. Injury Scenarios (What if Top Players are OUT?)
+            # CRITICAL: Only generate scenarios for players who are ACTUALLY ACTIVE
+            # Load today's active players from TheOddsAPI
+            active_players_set = self.load_active_players()
+            
+            # Identify top 2 players by usage on each team WHO ARE ACTIVE
+            home_top_usage = [p for p in sorted(home_roster, key=lambda x: x.get('usg_avg', 0), reverse=True) 
+                              if p['name'] in active_players_set][:2]
+            away_top_usage = [p for p in sorted(away_roster, key=lambda x: x.get('usg_avg', 0), reverse=True) 
+                              if p['name'] in active_players_set][:2]
+            
+            for star in home_top_usage:
+                star_name = star['name']
+                print(f"  Generating scenario: IF {star_name} OUT")
+                injury_preds = self.generate_injury_scenario(home_roster, star_name)
+                if not injury_preds.empty:
+                    injury_preds['Team'] = home
+                    injury_preds['Opponent'] = away
+                    all_predictions.append(injury_preds)
+
+            for star in away_top_usage:
+                star_name = star['name']
+                print(f"  Generating scenario: IF {star_name} OUT")
+                injury_preds = self.generate_injury_scenario(away_roster, star_name)
+                if not injury_preds.empty:
+                    injury_preds['Team'] = away
+                    injury_preds['Opponent'] = home
+                    all_predictions.append(injury_preds)
+        
+        if all_predictions:
+            final_df = pd.concat(all_predictions, ignore_index=True)
+            
+            # Filter for likely players
+            final_df = final_df[final_df['play_probability'] > 0.5].sort_values('play_probability', ascending=False)
+            
+            # Map team names
+            TEAM_MAPPING = {
+                'ATL': 'Atlanta Hawks', 'BOS': 'Boston Celtics', 'BKN': 'Brooklyn Nets', 'CHA': 'Charlotte Hornets',
+                'CHI': 'Chicago Bulls', 'CLE': 'Cleveland Cavaliers', 'DAL': 'Dallas Mavericks', 'DEN': 'Denver Nuggets',
+                'DET': 'Detroit Pistons', 'GSW': 'Golden State Warriors', 'HOU': 'Houston Rockets', 'IND': 'Indiana Pacers',
+                'LAC': 'Los Angeles Clippers', 'LAL': 'Los Angeles Lakers', 'MEM': 'Memphis Grizzlies', 'MIA': 'Miami Heat',
+                'MIL': 'Milwaukee Bucks', 'MIN': 'Minnesota Timberwolves', 'NOP': 'New Orleans Pelicans', 'NYK': 'New York Knicks',
+                'OKC': 'Oklahoma City Thunder', 'ORL': 'Orlando Magic', 'PHI': 'Philadelphia 76ers', 'PHX': 'Phoenix Suns',
+                'POR': 'Portland Trail Blazers', 'SAC': 'Sacramento Kings', 'SAS': 'San Antonio Spurs', 'TOR': 'Toronto Raptors',
+                'UTA': 'Utah Jazz', 'WAS': 'Washington Wizards'
+            }
+            
+            # Add context columns
+            final_df['Team_Full'] = final_df['Team'].map(TEAM_MAPPING).fillna(final_df['Team'])
+            final_df['Opponent_Full'] = final_df['Opponent'].map(TEAM_MAPPING).fillna(final_df['Opponent'])
+            
+            # Format Game Time (UTC to ET)
+            # Assuming game_time is in the dataframe. Wait, I need to propagate game_time from the schedule loop to the preds.
+            # I'll do that by adding it to the roster dicts in the loop above.
+            
+            # Create readable Matchup
+            final_df['Matchup'] = final_df['Team_Full'] + ' vs ' + final_df['Opponent_Full']
+            
+            # Select and rename columns for display
+            display_cols = {
+                'game_time': 'Time (ET)',
+                'player': 'Player',
+                'Matchup': 'Matchup',
+                'scenario': 'Scenario',
+                'minutes': 'Mins',
+                'pts': 'PTS',
+                'reb': 'REB',
+                'ast': 'AST'
+            }
+            
+            # Check if game_time exists, if not fill with 'TBD'
+            if 'game_time' not in final_df.columns:
+                 final_df['game_time'] = 'TBD'
+
+            # Convert time if possible
+            try:
+                final_df['Time (ET)'] = pd.to_datetime(final_df['game_time']).dt.tz_convert('US/Eastern').dt.strftime('%I:%M %p')
+            except:
+                final_df['Time (ET)'] = final_df['game_time']
+
+            output_df = final_df.rename(columns=display_cols)
+            cols_order = ['Time (ET)', 'Player', 'Matchup', 'Scenario', 'Mins', 'PTS', 'REB', 'AST']
+            
+            print("\n=== CourtVision Cheat Sheet (Top 20) ===")
+            print(output_df[cols_order].head(20).to_string(index=False))
+            
+            # Save to CSV
+            date_str = datetime.now().strftime('%Y-%m-%d')
+            filename = f"data/predictions_{date_str}.csv"
+            final_df.to_csv(filename, index=False)
+            print(f"\n✓ Saved predictions to {filename}")
+            
+        else:
+            print("No predictions generated.")
+
 
 def export_limit_orders(bets_df, output_path='data/limit_orders.csv'):
     """Export limit orders to CSV"""
@@ -235,30 +510,13 @@ def export_limit_orders(bets_df, output_path='data/limit_orders.csv'):
     print(f"✓ Exported {len(bets_df)} limit orders to {output_path}")
 
 
+
+
+
 if __name__ == '__main__':
-    # Example usage
-    print("=== Scenario Generation Example ===\n")
+    from sqlalchemy import create_engine # Import here for get_team_roster_features
     
-    # Mock roster data
-    roster = [
-        {'name': 'Joel Embiid', 'avg_minutes': 34, 'usg_avg': 0.32, 'role': 'Star', 
-         'rest_days': 1, 'is_home': 1, 'opponent_pace': 98.5, 'games_played': 50},
-        {'name': 'Tyrese Maxey', 'avg_minutes': 36, 'usg_avg': 0.28, 'role': 'Star', 
-         'rest_days': 1, 'is_home': 1, 'opponent_pace': 98.5, 'games_played': 65},
-        {'name': 'Tobias Harris', 'avg_minutes': 32, 'usg_avg': 0.20, 'role': 'Starter', 
-         'rest_days': 1, 'is_home': 1, 'opponent_pace': 98.5, 'games_played': 60}
-    ]
+    print("=== CourtVision Live Predictor ===\n")
     
-    # Initialize engine
     engine = ScenarioEngine()
-    
-    # Generate all scenarios
-    scenarios = engine.generate_all_scenarios(
-        roster, 
-        star_players=['Joel Embiid']
-    )
-    
-    print("\nGenerated scenarios:")
-    print(scenarios[['player', 'scenario', 'minutes', 'pts', 'reb', 'ast']])
-    
-    print("\n✓ Scenario generation complete!")
+    engine.run_live_predictions()

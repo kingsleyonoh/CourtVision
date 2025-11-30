@@ -251,6 +251,10 @@ def predict_minutes(X, classifier, regressor, threshold=0.5):
     Returns:
         np.array: Predicted minutes
     """
+    # Convert to numpy if DataFrame to avoid feature name warnings
+    if hasattr(X, 'values'):
+        X = X.values
+        
     # Stage A: Predict probability of playing
     play_proba = classifier.predict_proba(X)[:, 1]
     

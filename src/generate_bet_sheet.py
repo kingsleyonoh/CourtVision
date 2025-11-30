@@ -1,0 +1,327 @@
+"""
+Generate final betting sheet by comparing model predictions vs bookmaker odds.
+Shows only the best edges, ranked by confidence.
+"""
+
+import os
+import requests
+import pandas as pd
+from datetime import datetime
+from dotenv import load_dotenv
+
+load_dotenv()
+
+ODDS_API_KEY = os.getenv('ODDS_API_KEY')
+ODDS_API_BASE = 'https://api.the-odds-api.com/v4'
+
+
+def fetch_player_props():
+    """
+    Fetch current player props from TheOddsAPI.
+    Returns dict: {player_name: {market: {line, odds}}}
+    """
+    print("\n=== Fetching Bookmaker Odds ===\n")
+    
+    # Step 1: Get today's games
+    games_url = f"{ODDS_API_BASE}/sports/basketball_nba/events"
+    games_response = requests.get(games_url, params={'apiKey': ODDS_API_KEY})
+    games = games_response.json()
+    
+    print(f"✓ Found {len(games)} games")
+    
+    # Step 2: Fetch props for each game
+    all_props = {}
+    
+    for game in games[:8]:  # Limit to today's 8 games to save credits
+        event_id = game['id']
+        home = game['home_team']
+        away = game['away_team']
+        
+        print(f"  Fetching props: {away} @ {home}")
+        
+        props_url = f"{ODDS_API_BASE}/sports/basketball_nba/events/{event_id}/odds"
+        props_params = {
+            'apiKey': ODDS_API_KEY,
+            'regions': 'us',
+            'markets': 'player_points,player_rebounds,player_assists',
+            'oddsFormat': 'decimal'
+        }
+        
+        try:
+            props_response = requests.get(props_url, params=props_params)
+            props_response.raise_for_status()
+            props_data = props_response.json()
+            
+            # Parse bookmaker data
+            if 'bookmakers' in props_data and len(props_data['bookmakers']) > 0:
+                bookmaker = props_data['bookmakers'][0]  # Use first bookmaker (usually DraftKings)
+                
+                for market in bookmaker.get('markets', []):
+                    market_key = market['key']
+                    
+                    for outcome in market.get('outcomes', []):
+                        player = outcome.get('description') or outcome.get('name')
+                        line = outcome.get('point')
+                        odds = outcome.get('price')
+                        
+                        if player and line and odds:
+                            if player not in all_props:
+                                all_props[player] = {}
+                            
+                            # Store line and odds
+                            all_props[player][market_key] = {
+                                'line': line,
+                                'odds': odds,
+                                'bookmaker': bookmaker['title']
+                            }
+        
+        except Exception as e:
+            print(f"    ✗ Error: {e}")
+    
+    print(f"\n✓ Fetched props for {len(all_props)} players")
+    return all_props
+
+
+def calculate_edges(predictions_df, props_data):
+    """
+    Calculate edges by comparing model predictions vs bookmaker lines.
+    
+    Returns: DataFrame with edges ranked by confidence
+    """
+    print("\n=== Calculating Edges ===\n")
+    
+    edges = []
+    
+    for _, row in predictions_df.iterrows():
+        player = row['player']
+        
+        # Skip if no bookmaker data
+        if player not in props_data:
+            continue
+        
+        # Points edge
+        if 'player_points' in props_data[player]:
+            bm_line = props_data[player]['player_points']['line']
+            bm_odds = props_data[player]['player_points']['odds']
+            model_pred = row['pts']
+            edge = model_pred - bm_line
+            
+            # SANITY CHECK: Points lines are typically 8-40
+            # If line < 5, it's probably an assists line (data error)
+            if bm_line < 5.0:
+                print(f"  ⚠️  Skipping {player} PTS (line {bm_line} too low, likely data error)")
+                continue
+            
+            # SANITY CHECK: Edge shouldn't exceed 15 points (likely data mismatch)
+            if abs(edge) > 15.0:
+                print(f"  ⚠️  Skipping {player} PTS (edge {edge:.1f} unrealistic, likely wrong market)")
+                continue
+            
+            if abs(edge) >= 2.0:  # Only show 2+ point edges
+                edges.append({
+                    'player': player,
+                    'team': row['Team_Full'],
+                    'opponent': row['Opponent_Full'],
+                    'game_time': row['game_time'],
+                    'scenario': row['scenario'],
+                    'market': 'PTS',
+                    'model_pred': round(model_pred, 1),
+                    'bm_line': bm_line,
+                    'edge': round(edge, 1),
+                    'odds': bm_odds,
+                    'bet': 'OVER' if edge > 0 else 'UNDER',
+                    'minutes': row['minutes']
+                })
+        
+        # Rebounds edge
+        if 'player_rebounds' in props_data[player]:
+            bm_line = props_data[player]['player_rebounds']['line']
+            bm_odds = props_data[player]['player_rebounds']['odds']
+            model_pred = row['reb']
+            edge = model_pred - bm_line
+            
+            # SANITY CHECK: Rebound lines are typically 2-15
+            if bm_line < 1.0 or bm_line > 20.0:
+                print(f"  ⚠️  Skipping {player} REB (line {bm_line} suspicious)")
+                continue
+            
+            # SANITY CHECK: Edge shouldn't exceed 8 rebounds
+            if abs(edge) > 8.0:
+                print(f"  ⚠️  Skipping {player} REB (edge {edge:.1f} unrealistic)")
+                continue
+            
+            if abs(edge) >= 2.0:
+                edges.append({
+                    'player': player,
+                    'team': row['Team_Full'],
+                    'opponent': row['Opponent_Full'],
+                    'game_time': row['game_time'],
+                    'scenario': row['scenario'],
+                    'market': 'REB',
+                    'model_pred': round(model_pred, 1),
+                    'bm_line': bm_line,
+                    'edge': round(edge, 1),
+                    'odds': bm_odds,
+                    'bet': 'OVER' if edge > 0 else 'UNDER',
+                    'minutes': row['minutes']
+                })
+        
+        # Assists edge
+        if 'player_assists' in props_data[player]:
+            bm_line = props_data[player]['player_assists']['line']
+            bm_odds = props_data[player]['player_assists']['odds']
+            model_pred = row['ast']
+            edge = model_pred - bm_line
+            
+            # SANITY CHECK: Assist lines are typically 1-12
+            if bm_line < 0.5 or bm_line > 15.0:
+                print(f"  ⚠️  Skipping {player} AST (line {bm_line} suspicious)")
+                continue
+            
+            # SANITY CHECK: Edge shouldn't exceed 6 assists
+            if abs(edge) > 6.0:
+                print(f"  ⚠️  Skipping {player} AST (edge {edge:.1f} unrealistic)")
+                continue
+            
+            if abs(edge) >= 2.0:
+                edges.append({
+                    'player': player,
+                    'team': row['Team_Full'],
+                    'opponent': row['Opponent_Full'],
+                    'game_time': row['game_time'],
+                    'scenario': row['scenario'],
+                    'market': 'AST',
+                    'model_pred': round(model_pred, 1),
+                    'bm_line': bm_line,
+                    'edge': round(edge, 1),
+                    'odds': bm_odds,
+                    'bet': 'OVER' if edge > 0 else 'UNDER',
+                    'minutes': row['minutes']
+                })
+    
+    edges_df = pd.DataFrame(edges)
+    
+    if len(edges_df) > 0:
+        # Sort by absolute edge (biggest disagreements first)
+        edges_df['abs_edge'] = edges_df['edge'].abs()
+        edges_df = edges_df.sort_values('abs_edge', ascending=False)
+        edges_df = edges_df.drop('abs_edge', axis=1)
+    
+    print(f"✓ Found {len(edges_df)} betting opportunities (2.0+ edge, validated)")
+    
+    return edges_df
+
+
+def select_best_bets(edges_df, max_bets=5):
+    """
+    Select top N bets following rules:
+    - Max 1 bet per game
+    - Biggest edges first
+    - Prioritize 30+ min players
+    """
+    print("\n=== Selecting Best Bets ===\n")
+    
+    if len(edges_df) == 0:
+        print("No edges found!")
+        return pd.DataFrame()
+    
+    # Add matchup identifier
+    edges_df['matchup'] = edges_df['team'] + ' vs ' + edges_df['opponent']
+    
+    # Prioritize by minutes played
+    edges_df['priority'] = edges_df['minutes'] * edges_df['edge'].abs()
+    edges_df = edges_df.sort_values('priority', ascending=False)
+    
+    # Select 1 bet per game
+    selected = []
+    used_matchups = set()
+    
+    for _, row in edges_df.iterrows():
+        if len(selected) >= max_bets:
+            break
+        
+        matchup = row['matchup']
+        
+        if matchup not in used_matchups:
+            selected.append(row)
+            used_matchups.add(matchup)
+    
+    selected_df = pd.DataFrame(selected)
+    
+    print(f"✓ Selected {len(selected_df)} best bets (max 1 per game)")
+    
+    return selected_df
+
+
+def display_bet_sheet(bet_df):
+    """Display clean, at-a-glance betting sheet"""
+    print("\n" + "="*120)
+    print("🎯 COURTVISION BETTING SHEET 🎯")
+    print(f"Generated: {datetime.now().strftime('%Y-%m-%d %I:%M %p UTC')}")
+    print("="*120)
+    
+    if len(bet_df) == 0:
+        print("\nNo strong edges found today. Skip betting or lower threshold.\n")
+        return
+    
+    # Display columns
+    cols = ['player', 'team', 'market', 'bet', 'model_pred', 'bm_line', 'edge', 'odds', 'game_time', 'scenario']
+    
+    # Format for display
+    display_df = bet_df[cols].copy()
+    display_df = display_df.rename(columns={
+        'model_pred': 'Model',
+        'bm_line': 'Line',
+        'edge': 'Edge',
+        'odds': 'Odds',
+        'game_time': 'Time (UTC)',
+        'scenario': 'Scenario'
+    })
+    
+    print(display_df.to_string(index=False))
+    print("\n" + "="*120)
+    print("\n💡 BETTING GUIDE:")
+    print("  • Bet OVER if Edge > 0 (model predicts higher than bookmaker)")
+    print("  • Bet UNDER if Edge < 0 (model predicts lower than bookmaker)")
+    print("  • Odds are in DECIMAL format (e.g., 1.91 = -110 American)")
+    print("  • Max 1 bet per game to avoid correlation risk")
+    print("\n")
+
+
+if __name__ == '__main__':
+    import sys
+    
+    # Paths
+    predictions_path = 'data/betting_sheet_2025-11-30.csv'
+    output_path = 'data/final_bets_2025-11-30.csv'
+    
+    print("="*60)
+    print("CourtVision Bet Sheet Generator")
+    print("="*60)
+    
+    # Step 1: Load filtered predictions
+    print(f"\nLoading predictions from {predictions_path}...")
+    try:
+        predictions_df = pd.read_csv(predictions_path)
+        print(f"✓ Loaded {len(predictions_df)} predictions")
+    except FileNotFoundError:
+        print(f"ERROR: {predictions_path} not found!")
+        print("Run: python src/filter_predictions.py first")
+        sys.exit(1)
+    
+    # Step 2: Fetch bookmaker odds
+    props_data = fetch_player_props()
+    
+    # Step 3: Calculate edges
+    edges_df = calculate_edges(predictions_df, props_data)
+    
+    # Step 4: Select best bets
+    best_bets = select_best_bets(edges_df, max_bets=5)
+    
+    # Step 5: Display
+    display_bet_sheet(best_bets)
+    
+    # Step 6: Save
+    if len(best_bets) > 0:
+        best_bets.to_csv(output_path, index=False)
+        print(f"✓ Saved betting sheet to {output_path}\n")

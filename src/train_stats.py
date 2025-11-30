@@ -163,6 +163,10 @@ def predict_stats(X, model):
     Returns:
         pd.DataFrame: Predictions with columns [PTS_Pred, REB_Pred, AST_Pred]
     """
+    # Convert to numpy if DataFrame to avoid feature name warnings
+    if hasattr(X, 'values'):
+        X = X.values
+        
     predictions = model.predict(X)
     
     pred_df = pd.DataFrame(predictions, columns=['PTS_Pred', 'REB_Pred', 'AST_Pred'])

@@ -1,0 +1,6 @@
+player,team,opponent,game_time,scenario,market,model_pred,bm_line,edge,odds,bet,minutes,matchup,priority
+Josh Hart,New York Knicks,Toronto Raptors,2025-11-30T23:00:00Z,Jalen Brunson_OUT,PTS,27.3,13.5,13.8,1.85,OVER,33.34293697813456,New York Knicks vs Toronto Raptors,460.13253029825694
+Austin Reaves,Los Angeles Lakers,New Orleans Pelicans,2025-12-01T02:30:00Z,BASE,PTS,17.1,25.5,-8.4,1.89,UNDER,31.52440715331413,Los Angeles Lakers vs New Orleans Pelicans,264.80502008783867
+Tyrese Maxey,Philadelphia 76ers,Atlanta Hawks,2025-11-30T23:00:00Z,BASE,PTS,20.8,28.5,-7.7,1.82,UNDER,32.35404110108446,Philadelphia 76ers vs Atlanta Hawks,249.12611647835035
+Nickeil Alexander-Walker,Minnesota Timberwolves,San Antonio Spurs,2025-12-01T00:00:00Z,BASE,PTS,10.2,19.5,-9.3,1.76,UNDER,24.71001199837062,Minnesota Timberwolves vs San Antonio Spurs,229.8031115848468
+Evan Mobley,Cleveland Cavaliers,Boston Celtics,2025-11-30T23:00:00Z,Darius Garland_OUT,PTS,9.3,18.5,-9.2,1.88,UNDER,23.431582608096733,Cleveland Cavaliers vs Boston Celtics,215.5705599944899
