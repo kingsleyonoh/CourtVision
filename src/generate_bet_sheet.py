@@ -112,6 +112,12 @@ def calculate_edges(predictions_df, props_data):
                 print(f"  ⚠️  Skipping {player} PTS (line {bm_line} too low, likely data error)")
                 continue
             
+            # SANITY CHECK: If player projects 20+ PPG, line shouldn't be < 15
+            # This catches cases like Paul George line at 13.5 (likely wrong market)
+            if model_pred > 20.0 and bm_line < 15.0:
+                print(f"  ⚠️  Skipping {player} PTS (line {bm_line} too low for {model_pred:.1f} PPG scorer - likely wrong market)")
+                continue
+            
             # SANITY CHECK: Edge shouldn't exceed 15 points (likely data mismatch)
             if abs(edge) > 15.0:
                 print(f"  ⚠️  Skipping {player} PTS (edge {edge:.1f} unrealistic, likely wrong market)")

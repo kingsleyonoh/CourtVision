@@ -330,14 +330,32 @@ class ScenarioEngine:
             print(f"  No historical data found for {team_abbr}")
             return []
             
-        # Get latest game for each player (from 2023-24 season)
-        latest_games = team_players.sort_values('GameDate').groupby('PlayerName').tail(1)
+        # CRITICAL FIX: Only use games BEFORE today (no future data!)
+        # This prevents using knowledge of future trades/games
+        from datetime import datetime
+        today = datetime.now().strftime('%Y-%m-%d')
         
-        # If we have 2024-25 roster, filter to ONLY those players
+        # Convert GameDate to comparable format
+        all_games = self.features_df.copy()
+        all_games['GameDate'] = pd.to_datetime(all_games['GameDate'])
+        
+        # Filter to only games before today
+        past_games = all_games[all_games['GameDate'] < today]
+        
+        # Get latest game for each player from PAST games only
+        # This ensures we get the player's MOST RECENT team assignment (before today)
+        all_latest_games = past_games.sort_values('GameDate').groupby('PlayerName').tail(1)
+        
+        # Now filter to only players whose LATEST team matches team_abbr
+        # This prevents De'Aaron Fox (currently SAC) from appearing in SAS roster
+        # even if he has future SAS data from games that haven't happened yet
+        latest_games = all_latest_games[all_latest_games['Team'] == team_abbr].copy()
+        
+        # If we have 2024-25 roster, filter to ONLY those players who are ALSO on current roster
         # This ensures we predict for current roster, not historical ghosts
         if active_players:
             latest_games = latest_games[latest_games['PlayerName'].isin(active_players)]
-            print(f"  Matched {len(latest_games)} players with 2023-24 historical data")
+            print(f"  Matched {len(latest_games)} players with historical data on {team_abbr} (before {today})")
         
         # No Minutes_Avg filter - let the model decide who will play
         # The model's minutes prediction will naturally filter out bench/inactive players
@@ -413,11 +431,16 @@ class ScenarioEngine:
             # Load today's active players from TheOddsAPI
             active_players_set = self.load_active_players()
             
-            # Identify top 2 players by usage on each team WHO ARE ACTIVE
-            home_top_usage = [p for p in sorted(home_roster, key=lambda x: x.get('usg_avg', 0), reverse=True) 
-                              if p['name'] in active_players_set][:2]
-            away_top_usage = [p for p in sorted(away_roster, key=lambda x: x.get('usg_avg', 0), reverse=True) 
-                              if p['name'] in active_players_set][:2]
+            # Identify top 2 players by usage on each team WHO ARE ACTIVE AND STARTERS
+            # Filter: Must be active AND average 28+ minutes (eliminates rookies/bench)
+            home_top_usage = [
+                p for p in sorted(home_roster, key=lambda x: x.get('usg_avg', 0), reverse=True) 
+                if p['name'] in active_players_set and p.get('avg_minutes', 0) >= 28.0
+            ][:2]
+            away_top_usage = [
+                p for p in sorted(away_roster, key=lambda x: x.get('usg_avg', 0), reverse=True) 
+                if p['name'] in active_players_set and p.get('avg_minutes', 0) >= 28.0
+            ][:2]
             
             for star in home_top_usage:
                 star_name = star['name']

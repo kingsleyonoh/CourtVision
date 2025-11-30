@@ -287,7 +287,7 @@ if __name__ == '__main__':
     print("=== NBA Data Ingestion ===\n")
     
     # Fetch game logs
-    game_logs = fetch_nba_game_logs(season='2023-24', cache=True)
+    game_logs = fetch_nba_game_logs(season='2024-25', cache=False)
     
     if len(game_logs) > 0:
         print(f"\nGame logs shape: {game_logs.shape}")
