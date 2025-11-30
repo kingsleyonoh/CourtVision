@@ -1,135 +1,119 @@
 """
-Build player position configuration from NBA API data.
-Generates player_positions.json as source of truth.
+Build player position configuration.
+Fetches player data from NBA API and assigns positions based on height.
+Optimized to use BULK fetch (1 API call) instead of 500+ individual calls.
 """
 
-from nba_api.stats.static import players
-from nba_api.stats.endpoints import commonplayerinfo, playercareerstats
-import pandas as pd
 import json
 import os
 import time
-from dotenv import load_dotenv
+import pandas as pd
+from nba_api.stats.endpoints import leaguedashplayerbiostats
 
-load_dotenv()
+# Configuration
+CONFIG_DIR = 'config'
+POSITIONS_FILE = os.path.join(CONFIG_DIR, 'player_positions.json')
+OVERRIDES_FILE = os.path.join(CONFIG_DIR, 'overrides.json')
 
+# Position thresholds (in inches)
+# Guard: < 6'5" (77 inches)
+# Wing: 6'5" - 6'9" (77 - 81 inches)
+# Big: > 6'9" (81 inches)
+HEIGHT_THRESHOLDS = {
+    'Guard_Max': 77,
+    'Wing_Max': 81
+}
 
-def get_player_position_from_height(height_str, stats_df=None):
+def parse_height(height_str):
     """
-    Assign position based on height and play style.
-    
-    Args:
-        height_str: Height in format "6-7" or "6'7\""
-        stats_df: Optional stats dataframe for additional context
+    Convert height string 'ft-in' to inches.
+    Example: '6-6' -> 78
+    """
+    try:
+        if not isinstance(height_str, str) or '-' not in height_str:
+            return 0
         
-    Returns:
-        Position: "Guard", "Wing", or "Big"
-    """
-    # Parse height
-    if not height_str or height_str == '':
-        return "Wing"  # Default
-    
-    # Convert to inches
-    parts = height_str.replace("'", "-").replace("\"", "").split("-")
-    if len(parts) == 2:
-        feet, inches = int(parts[0]), int(parts[1])
-        total_inches = feet * 12 + inches
-    else:
-        return "Wing"  # Default if can't parse
-    
-    # Position logic
-    if total_inches < 77:  # < 6'5"
+        feet, inches = map(int, height_str.split('-'))
+        return (feet * 12) + inches
+    except Exception:
+        return 0
+
+def get_player_position_from_height(height_inches):
+    """Assign position based on height in inches."""
+    if height_inches < HEIGHT_THRESHOLDS['Guard_Max']:
         return "Guard"
-    elif total_inches <= 81:  # 6'5" - 6'9"
+    elif height_inches <= HEIGHT_THRESHOLDS['Wing_Max']:
         return "Wing"
-    else:  # > 6'9"
+    else:
         return "Big"
 
+def load_overrides():
+    """Load manual position overrides."""
+    if os.path.exists(OVERRIDES_FILE):
+        with open(OVERRIDES_FILE, 'r') as f:
+            return json.load(f)
+    return {}
 
-def build_player_positions(season='2023-24', min_games=10, output_path='config/player_positions.json'):
+def build_config(season='2023-24'):
     """
-    Build player position mapping from NBA API.
-    
-    Args:
-        season: NBA season (e.g., '2023-24')
-        min_games: Minimum games played to be included
-        output_path: Where to save the JSON config
-        
-    Returns:
-        dict: Player positions mapping
+    Fetch all player data in ONE call and build position config.
     """
     print(f"Building player positions for {season}...")
+    print("Using optimized BULK fetch (1 API call)...")
     
-    # Get all active players
-    all_players = players.get_active_players()
-    print(f"Found {len(all_players)} active players")
+    # Ensure config directory exists
+    os.makedirs(CONFIG_DIR, exist_ok=True)
     
-    position_map = {}
-    processed = 0
-    
-    for player in all_players:
-        player_id = player['id']
-        player_name = player['full_name']
+    try:
+        # Fetch bio stats for ALL players at once
+        bio_stats = leaguedashplayerbiostats.LeagueDashPlayerBioStats(
+            season=season,
+            per_mode_simple='PerGame'
+        )
+        df = bio_stats.get_data_frames()[0]
         
-        try:
-            # Get player info for height
-            info = commonplayerinfo.CommonPlayerInfo(player_id=player_id)
-            player_info_df = info.get_data_frames()[0]
-            
-            if len(player_info_df) > 0:
-                height = player_info_df['HEIGHT'].iloc[0]
-                position = get_player_position_from_height(height)
-                
-                # Get career stats to filter by games played
-                career = playercareerstats.PlayerCareerStats(player_id=player_id)
-                career_df = career.get_data_frames()[0]
-                
-                # Filter for the specified season
-                season_df = career_df[career_df['SEASON_ID'] == season]
-                
-                if len(season_df) > 0 and season_df['GP'].iloc[0] >= min_games:
-                    position_map[player_name] = position
-                    processed += 1
-                    
-                    if processed % 50 == 0:
-                        print(f"  Processed {processed} players...")
-            
-            # Rate limiting
-            time.sleep(0.6)  # NBA API rate limit
-            
-        except Exception as e:
-            print(f"  Warning: Could not process {player_name}: {e}")
-            continue
-    
-    print(f"✓ Processed {processed} players with {min_games}+ games")
-    
-    # Apply manual overrides
-    overrides_path = 'config/overrides.json'
-    if os.path.exists(overrides_path):
-        with open(overrides_path, 'r') as f:
-            overrides = json.load(f)
+        print(f"✓ Successfully fetched data for {len(df)} players")
         
-        for player_name, position in overrides.items():
-            if player_name in position_map or True:  # Apply override regardless
-                position_map[player_name] = position
-                print(f"  Override applied: {player_name} → {position}")
+    except Exception as e:
+        print(f"❌ Error fetching bulk data: {e}")
+        return
     
-    # Save to JSON
-    os.makedirs(os.path.dirname(output_path), exist_ok=True)
-    with open(output_path, 'w') as f:
-        json.dump(position_map, f, indent=2)
+    player_positions = {}
+    overrides = load_overrides()
     
-    print(f"✓ Saved player positions to {output_path}")
+    # Process each player
+    stats = {'Guard': 0, 'Wing': 0, 'Big': 0}
     
-    # Print distribution
-    positions_count = pd.Series(list(position_map.values())).value_counts()
-    print(f"\nPosition Distribution:")
-    for pos, count in positions_count.items():
+    for _, row in df.iterrows():
+        player_name = row['PLAYER_NAME']
+        height_str = row['PLAYER_HEIGHT']
+        
+        # Check override first
+        if player_name in overrides:
+            position = overrides[player_name]
+            # print(f"  Override: {player_name} -> {position}")
+        else:
+            # Parse height and assign
+            height_inches = parse_height(height_str)
+            
+            if height_inches > 0:
+                position = get_player_position_from_height(height_inches)
+            else:
+                print(f"  Warning: Invalid height for {player_name} ({height_str}), defaulting to Wing")
+                position = "Wing"
+        
+        player_positions[player_name] = position
+        if position in stats:
+            stats[position] += 1
+            
+    # Save to file
+    with open(POSITIONS_FILE, 'w') as f:
+        json.dump(player_positions, f, indent=2)
+        
+    print(f"\n✓ Saved {len(player_positions)} players to {POSITIONS_FILE}")
+    print("\nPosition Distribution:")
+    for pos, count in stats.items():
         print(f"  {pos}: {count}")
-    
-    return position_map
-
 
 if __name__ == '__main__':
-    positions = build_player_positions(season='2023-24', min_games=10)
-    print(f"\nTotal players in config: {len(positions)}")
+    build_config()
