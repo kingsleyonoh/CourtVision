@@ -7,6 +7,7 @@ import pandas as pd
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.multioutput import MultiOutputRegressor
+from sklearn.inspection import permutation_importance
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import mean_absolute_error
 import joblib
@@ -86,11 +87,12 @@ def train_stats_model(X, y, test_size=0.2):
     model = MultiOutputRegressor(base_model, n_jobs=-1)
     
     print("\nTraining...")
-    model.fit(X_train, y_train)
+    # Convert to numpy to avoid feature name issues
+    model.fit(X_train.values, y_train.values)
     
     # Predictions
-    y_pred_train = model.predict(X_train)
-    y_pred_val = model.predict(X_val)
+    y_pred_train = model.predict(X_train.values)
+    y_pred_val = model.predict(X_val.values)
     
     # Calculate MAE for each stat
     metrics = {}
@@ -108,15 +110,17 @@ def train_stats_model(X, y, test_size=0.2):
         print(f"  Train MAE: {train_mae:.2f}")
         print(f"  Val MAE: {val_mae:.2f}")
     
-    # Feature importance (average across all outputs)
-    importances = []
-    for estimator in model.estimators_:
-        importances.append(estimator.feature_importances_)
+    # Feature importance using permutation importance (averaged across outputs)
+    print("\nCalculating feature importance...")
+    # MultiOutputRegressor doesn't support permutation_importance directly on the wrapper easily
+    # But we can do it on the wrapper if it implements predict.
+    # However, y_val is multi-output. permutation_importance supports this.
     
-    avg_importance = np.mean(importances, axis=0)
+    result = permutation_importance(model, X_val.values, y_val.values, n_repeats=5, random_state=42, n_jobs=-1)
+    
     feature_importance = pd.DataFrame({
         'feature': X.columns,
-        'importance': avg_importance
+        'importance': result.importances_mean
     }).sort_values('importance', ascending=False)
     
     print("\nTop 5 Features (averaged across outputs):")

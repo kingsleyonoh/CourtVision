@@ -7,6 +7,7 @@ Stage B: Regressor (How many minutes?)
 import pandas as pd
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
+from sklearn.inspection import permutation_importance
 from sklearn.model_selection import TimeSeriesSplit
 from sklearn.metrics import accuracy_score, mean_absolute_error, roc_auc_score
 import joblib
@@ -36,10 +37,27 @@ def prepare_minutes_data(features_df):
     
     # Add role as one-hot encoding
     role_dummies = pd.get_dummies(features_df['Role'], prefix='Role')
+    
+    # Ensure numeric types for base features
+    for col in feature_cols:
+        features_df[col] = pd.to_numeric(features_df[col], errors='coerce').fillna(0)
+        
     X = pd.concat([features_df[feature_cols], role_dummies], axis=1)
     
     # Fill any remaining NaNs
     X = X.fillna(0)
+    
+    # Convert booleans to ints
+    for col in X.columns:
+        if X[col].dtype == 'bool':
+            X[col] = X[col].astype(int)
+            
+    # Ensure all column names are strings
+    X.columns = X.columns.astype(str)
+    
+    # Debug types
+    print("\nFeature Data Types:")
+    print(X.dtypes)
     
     # Target for classifier: Will_Play (1 if Minutes > 0)
     y_class = (features_df['Minutes'] > 0).astype(int)
@@ -83,12 +101,13 @@ def train_will_play_classifier(X, y, test_size=0.2):
         random_state=42
     )
     
-    clf.fit(X_train, y_train)
+    # Convert to numpy to avoid feature name issues
+    clf.fit(X_train.values, y_train.values)
     
     # Predictions
-    y_pred_train = clf.predict(X_train)
-    y_pred_val = clf.predict(X_val)
-    y_proba_val = clf.predict_proba(X_val)[:, 1]
+    y_pred_train = clf.predict(X_train.values)
+    y_pred_val = clf.predict(X_val.values)
+    y_proba_val = clf.predict_proba(X_val.values)[:, 1]
     
     # Metrics
     train_acc = accuracy_score(y_train, y_pred_train)
@@ -99,10 +118,13 @@ def train_will_play_classifier(X, y, test_size=0.2):
     print(f"Val Accuracy: {val_acc:.4f}")
     print(f"Val AUC-ROC: {val_auc:.4f}")
     
-    # Feature importance
+    # Feature importance using permutation importance
+    print("Calculating feature importance...")
+    result = permutation_importance(clf, X_val.values, y_val.values, n_repeats=10, random_state=42, n_jobs=-1)
+    
     feature_importance = pd.DataFrame({
         'feature': X.columns,
-        'importance': clf.feature_importances_
+        'importance': result.importances_mean
     }).sort_values('importance', ascending=False)
     
     print("\nTop 5 Features:")
@@ -153,11 +175,11 @@ def train_minutes_regressor(X, y, train_mask, test_size=0.2):
         random_state=42
     )
     
-    reg.fit(X_train, y_train)
+    reg.fit(X_train.values, y_train.values)
     
     # Predictions
-    y_pred_train = reg.predict(X_train)
-    y_pred_val = reg.predict(X_val)
+    y_pred_train = reg.predict(X_train.values)
+    y_pred_val = reg.predict(X_val.values)
     
     # Metrics
     train_mae = mean_absolute_error(y_train, y_pred_train)
@@ -166,10 +188,13 @@ def train_minutes_regressor(X, y, train_mask, test_size=0.2):
     print(f"Train MAE: {train_mae:.2f} minutes")
     print(f"Val MAE: {val_mae:.2f} minutes")
     
-    # Feature importance
+    # Feature importance using permutation importance
+    print("Calculating feature importance...")
+    result = permutation_importance(reg, X_val.values, y_val.values, n_repeats=10, random_state=42, n_jobs=-1)
+    
     feature_importance = pd.DataFrame({
         'feature': X.columns,
-        'importance': reg.feature_importances_
+        'importance': result.importances_mean
     }).sort_values('importance', ascending=False)
     
     print("\nTop 5 Features:")

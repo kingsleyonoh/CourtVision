@@ -13,14 +13,11 @@ from setup import GamesLog
 
 
 def load_player_positions(config_path='config/player_positions.json'):
-    """Load player position mappings"""
+    """Load player positions from JSON config."""
     if not os.path.exists(config_path):
-        print(f"Warning: {config_path} not found. Run build_config.py first.")
         return {}
-    
-    with open(config_path, 'r') as f:
+    with open(config_path, 'r', encoding='utf-8') as f:
         return json.load(f)
-
 
 def calculate_rolling_stats_no_leakage(df, player_col='PlayerID', date_col='GameDate', 
                                        value_cols=['PTS', 'REB', 'AST'], window=None):
