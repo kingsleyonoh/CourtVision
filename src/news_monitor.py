@@ -20,7 +20,9 @@ from dotenv import load_dotenv
 
 import asyncio
 from src.telegram_bot import CourtVisionBot
-from src.database_persistence import check_alert_sent, save_sent_alert
+from src.telegram_bot import CourtVisionBot
+from src.database_persistence import check_alert_sent, save_sent_alert, get_player_team
+from src.team_mapping import get_full_team_name
 
 # Load environment variables
 load_dotenv()
@@ -29,7 +31,7 @@ APIFY_API_KEY = os.getenv('APIFY_API_KEY')
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY')
 
 # Configuration
-TARGET_HANDLES = ["Underdog__NBA", "ShamsCharania", "wojespn"]
+TARGET_HANDLES = ["Underdog__NBA", "ShamsCharania", "Rotoworld_BK", "DKLive", "NBAInjuryR3port", "ChrisBHaynes"]
 KEYWORDS = ["OUT", "QUESTIONABLE", "DOUBTFUL", "AVAILABLE", "INJURY", "RULED OUT", "EXPECTED TO MISS"]
 OUTPUT_FILE = 'data/injury_news.json'
 ACTOR_ID = "CJdippxWmn9uRfooo"
@@ -94,7 +96,7 @@ class NewsMonitor:
         Extract NBA injury information from this tweet. 
         Return ONLY a JSON object with these keys:
         - player: Full Name (string)
-        - team: Team Abbreviation (e.g. LAL, BOS) (string)
+        - team: Full Team Name (e.g. Los Angeles Lakers, Boston Celtics) (string)
         - status: One of [OUT, DOUBTFUL, QUESTIONABLE, AVAILABLE] (string)
         - confidence: HIGH or LOW (is it a confirmed report?) (string)
         
@@ -118,7 +120,7 @@ class NewsMonitor:
             print(f"⚠️ LLM Parse Error: {e}")
             return {"status": "ERROR"}
 
-    def run(self):
+    async def process_tweets(self):
         # 1. Fetch
         tweets = self.fetch_tweets()
         if not tweets:
@@ -157,8 +159,6 @@ class NewsMonitor:
                     
             except Exception as e:
                 print(f"  ⚠️ Could not parse date '{created_at_str}': {e}")
-                # If date parsing fails, we might want to include it just in case, or skip. 
-                # Let's skip to be safe.
                 continue
             
             # Check if alert already sent
@@ -169,41 +169,88 @@ class NewsMonitor:
             parsed = self.parse_with_llm(text)
             
             if parsed.get('status') in ['OUT', 'DOUBTFUL', 'QUESTIONABLE', 'AVAILABLE']:
-                print(f"  👉 Detected: {parsed['player']} ({parsed['team']}) is {parsed['status']}")
+                player_name = parsed['player']
+                team_name = parsed['team']
+                
+                # 🧠 Database Lookup for Team Name
+                # If LLM returned NONE or we just want to be sure, check DB
+                db_team = get_player_team(player_name)
+                if db_team:
+                    print(f"  ✅ Found team in DB: {player_name} -> {db_team}")
+                    team_name = db_team
+                elif team_name == 'NONE':
+                    print(f"  ⚠️ Team not found in DB or Tweet for {player_name}")
+                
+                # Convert abbreviation to full team name
+                team_full_name = get_full_team_name(team_name)
+                
+                # 🛡️ Filter: Check if team is playing today
+                # We load active_players.json to get the list of teams playing today
+                active_teams = set()
+                try:
+                    if os.path.exists('data/active_players.json'):
+                        with open('data/active_players.json', 'r') as f:
+                            data = json.load(f)
+                            # Extract teams from players dict
+                            for p_info in data.get('players', {}).values():
+                                if isinstance(p_info, list):
+                                    for game in p_info:
+                                        active_teams.add(game.get('home_team'))
+                                        active_teams.add(game.get('away_team'))
+                except Exception as e:
+                    print(f"  ⚠️ Could not load active teams: {e}")
+
+                # If we have active teams data, filter by it
+                if active_teams:
+                    # Fuzzy match or direct match
+                    if team_full_name not in active_teams:
+                        # Try to see if it matches any active team partially
+                        # (Simple check)
+                        is_playing = False
+                        for at in active_teams:
+                            if at and team_full_name and (at in team_full_name or team_full_name in at):
+                                is_playing = True
+                                team_full_name = at # Normalize to the active team name
+                                break
+                        
+                        if not is_playing:
+                            print(f"  🛑 Skipping alert: {team_full_name} is not playing today.")
+                            continue
+                
+                print(f"  👉 Detected: {player_name} ({team_full_name}) is {parsed['status']}")
+                
+                # Construct Tweet URL
+                # Apify usually provides 'url' or 'twitterUrl', but if not, we build it.
+                tweet_url = t.get('url', t.get('twitterUrl', f"https://twitter.com/x/status/{tweet_id}"))
                 
                 news_item = {
                     'date': created_at_str,
                     'raw_text': text,
-                    'player': parsed['player'],
-                    'team': parsed['team'],
+                    'player': player_name,
+                    'team': team_full_name,
                     'status': parsed['status'],
-                    'confidence': parsed['confidence']
+                    'confidence': parsed['confidence'],
+                    'url': tweet_url
                 }
                 news_buffer.append(news_item)
                 
                 # Send Telegram Alert
                 print("  🔔 Sending Telegram Alert...")
-                asyncio.run(self.bot.send_alert(news_item))
+                await self.bot.send_alert(news_item)
                 
                 # Mark as sent
                 save_sent_alert(tweet_id)
         
         # 4. Save
         if news_buffer:
-            # Append to existing file if it exists, or overwrite?
-            # Current logic overwrites. Let's keep it consistent but maybe we should append?
-            # For now, following existing pattern of overwriting 'injury_news.json'
-            # But wait, if we only process NEW tweets, we might lose old ones if we overwrite.
-            # However, 'injury_news.json' is used for the daily run.
-            # If we run this multiple times a day, we might want to accumulate.
-            # But the prompt said "most importantly, our main goal would be for news alert".
-            # So the JSON file is secondary for now, but let's keep it working.
-            
             with open(OUTPUT_FILE, 'w') as f:
                 json.dump(news_buffer, f, indent=2)
             print(f"💾 Saved {len(news_buffer)} injury reports to {OUTPUT_FILE}")
         else:
             print("No new injury reports found.")
+
+    def run(self):
+        asyncio.run(self.process_tweets())
 
 if __name__ == "__main__":
     monitor = NewsMonitor()

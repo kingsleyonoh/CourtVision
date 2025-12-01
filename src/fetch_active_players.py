@@ -141,13 +141,10 @@ def save_active_players(active_players, output_path='data/active_players.json'):
     """Save active players list to JSON for use by generate_scenarios.py"""
     import json
     
-    # Convert to simple list for easier filtering
-    player_list = list(active_players.keys())
-    
     output_data = {
         'fetch_time': datetime.now().isoformat(),
-        'player_count': len(player_list),
-        'players': player_list
+        'player_count': len(active_players),
+        'players': active_players  # Save the full dict with team info
     }
     
     with open(output_path, 'w') as f:

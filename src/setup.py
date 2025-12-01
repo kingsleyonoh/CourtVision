@@ -202,6 +202,15 @@ class SentAlerts(Base):
     )
 
 
+class PlayerTeams(Base):
+    """Current team mapping for players (Source of Truth)"""
+    __tablename__ = 'player_teams'
+    
+    player_name = Column(String, primary_key=True)
+    team = Column(String, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
 
 def init_database(db_path='data/courtvision.db'):
     """

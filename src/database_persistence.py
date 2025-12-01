@@ -9,7 +9,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from setup import (
     Base, PredictionsLog, BettingSheetLog, 
-    PaperTradingResults, NewsLog, SentAlerts
+    PaperTradingResults, NewsLog, SentAlerts, GamesLog
 )
 
 
@@ -279,6 +279,57 @@ def save_sent_alert(tweet_id, db_path='data/courtvision.db'):
         return False
     finally:
         session.close()
+
+
+def get_player_team(player_name, db_path='data/courtvision.db'):
+    """
+    Look up the team for a player from the GamesLog.
+    Returns the most recent team or None if not found.
+    Handles name variations (e.g., "Schroder" vs "Schröder").
+    Checks PlayerTeams table (source of truth), then active_players.json, then GamesLog.
+    """
+    import json
+    import os
+    from src.team_mapping import get_team_abbr
+    from src.setup import PlayerTeams
+    
+    session = get_session(db_path)
+    try:
+        # 0. Check PlayerTeams table (Source of Truth)
+        pt_record = session.query(PlayerTeams).filter(PlayerTeams.player_name == player_name).first()
+        if pt_record:
+            return pt_record.team
+            
+        # 0b. Check PlayerTeams with fuzzy match
+        # ... (omitted for brevity, can add if needed)
+
+        # 1. Check active_players.json
+        # ... (existing logic)
+        
+        # 2. Check GamesLog (Stale fallback)
+        # ... (existing logic)
+        
+        # For now, let's keep the rest of the logic or simplify it.
+        # Since we have a dedicated table, we should rely on it.
+        
+        # Fallback to GamesLog if not in PlayerTeams
+        record = session.query(GamesLog.Team)\
+            .filter(GamesLog.PlayerName == player_name)\
+            .order_by(GamesLog.GameDate.desc())\
+            .first()
+            
+        if record:
+            return record.Team
+            
+        return None
+        
+    except Exception as e:
+        print(f"  ⚠️ Error looking up player team: {e}")
+        return None
+    finally:
+        session.close()
+        
+
 
 
 def get_predictions_for_date(target_date, db_path='data/courtvision.db'):

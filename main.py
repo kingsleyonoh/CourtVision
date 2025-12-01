@@ -77,7 +77,17 @@ class PipelineOrchestrator:
                 return {'status': 'skipped', 'reason': error_msg}
             
             # Import and run news_monitor
+            # Import and run news_monitor
             from src.news_monitor import NewsMonitor
+            
+            # Update PlayerTeams table if possible (to ensure correct team names in alerts)
+            try:
+                self.log("Updating PlayerTeams table for news alerts...", 'INFO')
+                from src.populate_teams import populate_teams
+                populate_teams()
+                self.log("PlayerTeams table updated", 'INFO')
+            except Exception as e:
+                self.log(f"Could not update PlayerTeams: {e}", 'WARNING')
             
             monitor = NewsMonitor()
             monitor.run()
@@ -208,6 +218,12 @@ class PipelineOrchestrator:
             if active_players:
                 save_active_players(active_players, self.config.active_players_file)
                 self.log(f"  Found {len(active_players)} active players", 'INFO')
+                
+                # Update PlayerTeams table (Source of Truth)
+                self.log("  Updating PlayerTeams table...", 'INFO')
+                from src.populate_teams import populate_teams
+                populate_teams()
+                self.log("  PlayerTeams table updated", 'INFO')
             else:
                 self.log("  No active players found", 'WARNING')
             

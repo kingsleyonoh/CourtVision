@@ -55,29 +55,12 @@ class CourtVisionBot:
             print(f"❌ Error getting updates: {e}")
             return None
 
-    async def send_message(self, text):
-        """Send a generic message"""
-        if not self.bot:
-            return False
-
-        chat_id = await self.get_chat_id()
-        if not chat_id:
-            print("❌ Cannot send message: No Chat ID found.")
-            return False
-
-        try:
-            await self.bot.send_message(chat_id=chat_id, text=text)
-            return True
-        except TelegramError as e:
-            print(f"❌ Telegram Error: {e}")
-            return False
-
     async def send_alert(self, news_item):
         """
         Send a formatted injury alert.
         
         Args:
-            news_item: Dict with keys [player, team, status, confidence, raw_text]
+            news_item: Dict with keys [player, team, status, confidence, raw_text, url, date]
         """
         if not self.bot:
             return False
@@ -90,15 +73,45 @@ class CourtVisionBot:
             'AVAILABLE': '✅'
         }.get(news_item.get('status', ''), 'ℹ️')
 
+        # Format Date to UTC
+        try:
+            raw_date = news_item.get('date', '')
+            # Try parsing if it's a string, or use current time if missing
+            # Assuming raw_date is the string from Twitter API we saw earlier
+            # But let's just use current UTC time for the "Alert Time" to be safe and clear
+            utc_now = datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')
+        except:
+            utc_now = "Unknown Time"
+
         message = (
             f"{status_emoji} **INJURY ALERT**\n\n"
-            f"**Player:** {news_item.get('player')} ({news_item.get('team')})\n"
+            f"**Player:** {news_item.get('player')}\n"
+            f"**Team:** {news_item.get('team')}\n"
             f"**Status:** {news_item.get('status')}\n"
-            f"**Confidence:** {news_item.get('confidence')}\n\n"
-            f"📜 _{news_item.get('raw_text')}_"
+            f"**Confidence:** {news_item.get('confidence')}\n"
+            f"**Time:** {utc_now}\n\n"
+            f"🔗 [View Tweet]({news_item.get('url')})"
         )
 
-        return await self.send_message(message)
+        # Use Markdown parsing for links
+        return await self.send_message(message, parse_mode='Markdown')
+
+    async def send_message(self, text, parse_mode=None):
+        """Send a generic message"""
+        if not self.bot:
+            return False
+
+        chat_id = await self.get_chat_id()
+        if not chat_id:
+            print("❌ Cannot send message: No Chat ID found.")
+            return False
+
+        try:
+            await self.bot.send_message(chat_id=chat_id, text=text, parse_mode=parse_mode)
+            return True
+        except TelegramError as e:
+            print(f"❌ Telegram Error: {e}")
+            return False
 
 def run_test():
     """Run a test to verify bot configuration"""
