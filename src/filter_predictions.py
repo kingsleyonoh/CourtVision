@@ -76,9 +76,10 @@ if __name__ == '__main__':
     import sys
     
     # Paths
+    date_str = datetime.now().strftime('%Y-%m-%d')
     active_players_path = 'data/active_players.json'
-    predictions_path = 'data/predictions_2025-11-30.csv'
-    output_path = 'data/betting_sheet_2025-11-30.csv'
+    predictions_path = f'data/predictions_{date_str}.csv'
+    output_path = f'data/betting_sheet_{date_str}.csv'
     
     print("=== CourtVision Prediction Filter ===\n")
     

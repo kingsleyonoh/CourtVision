@@ -234,8 +234,15 @@ def select_best_bets(edges_df, max_bets=5):
     # Add matchup identifier
     edges_df['matchup'] = edges_df['team'] + ' vs ' + edges_df['opponent']
     
-    # Prioritize by minutes played
-    edges_df['priority'] = edges_df['minutes'] * edges_df['edge'].abs()
+    # Prioritize by minutes played AND news scenarios
+    # News Boost: If scenario != 'BASE', multiply priority by 10
+    def calculate_priority(row):
+        base_priority = row['minutes'] * abs(row['edge'])
+        if row['scenario'] != 'BASE':
+            return base_priority * 10.0  # Massive boost for news
+        return base_priority
+
+    edges_df['priority'] = edges_df.apply(calculate_priority, axis=1)
     edges_df = edges_df.sort_values('priority', ascending=False)
     
     # Select 1 bet per game
@@ -298,8 +305,9 @@ if __name__ == '__main__':
     import sys
     
     # Paths
-    predictions_path = 'data/betting_sheet_2025-11-30.csv'
-    output_path = 'data/final_bets_2025-11-30.csv'
+    date_str = datetime.now().strftime('%Y-%m-%d')
+    predictions_path = f'data/betting_sheet_{date_str}.csv'
+    output_path = f'data/final_bets_{date_str}.csv'
     
     print("="*60)
     print("CourtVision Bet Sheet Generator")
@@ -330,4 +338,10 @@ if __name__ == '__main__':
     # Step 6: Save
     if len(best_bets) > 0:
         best_bets.to_csv(output_path, index=False)
-        print(f"✓ Saved betting sheet to {output_path}\n")
+        print(f"✓ Saved betting sheet to {output_path}")
+        
+    # Step 7: Save ALL valid bets for Paper Trading (Portfolio B)
+    if len(edges_df) > 0:
+        all_bets_path = output_path.replace('final_bets', 'all_bets')
+        edges_df.to_csv(all_bets_path, index=False)
+        print(f"✓ Saved all {len(edges_df)} valid bets to {all_bets_path}\n")

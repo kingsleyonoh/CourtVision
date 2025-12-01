@@ -6,6 +6,7 @@ Predicts base case + injury/rest scenarios for limit orders.
 import pandas as pd
 import numpy as np
 import json
+import os
 from datetime import datetime
 from train_minutes import load_models as load_minutes_models, predict_minutes
 from train_stats import load_stats_model, predict_stats, create_prediction_features
@@ -196,32 +197,6 @@ class ScenarioEngine:
             predictions.append(pred)
         
         return pd.DataFrame(predictions)
-    
-    def generate_all_scenarios(self, roster, star_players=None):
-        """
-        Generate all scenarios: base + each star injury.
-        
-        Args:
-            roster: List of player data dicts
-            star_players: List of star player names (generates injury scenarios)
-            
-        Returns:
-            pd.DataFrame: All scenario predictions
-        """
-        all_scenarios = []
-        
-        # Base case
-        base = self.generate_base_scenario(roster)
-        all_scenarios.append(base)
-        
-        # Injury scenarios
-        if star_players:
-            for star in star_players:
-                injury_scenario = self.generate_injury_scenario(roster, star)
-                if len(injury_scenario) > 0:
-                    all_scenarios.append(injury_scenario)
-        
-        return pd.concat(all_scenarios, ignore_index=True)
     
     def apply_betting_rules(self, scenarios_df, odds_df, edge_threshold=1.5):
         """
@@ -431,16 +406,31 @@ class ScenarioEngine:
             # Load today's active players from TheOddsAPI
             active_players_set = self.load_active_players()
             
-            # Identify top 2 players by usage on each team WHO ARE ACTIVE AND STARTERS
-            # Filter: Must be active AND average 28+ minutes (eliminates rookies/bench)
-            home_top_usage = [
-                p for p in sorted(home_roster, key=lambda x: x.get('usg_avg', 0), reverse=True) 
-                if p['name'] in active_players_set and p.get('avg_minutes', 0) >= 28.0
-            ][:2]
-            away_top_usage = [
-                p for p in sorted(away_roster, key=lambda x: x.get('usg_avg', 0), reverse=True) 
-                if p['name'] in active_players_set and p.get('avg_minutes', 0) >= 28.0
-            ][:2]
+            # Load News Triggers
+            news_triggers = []
+            if os.path.exists('data/injury_news.json'):
+                try:
+                    with open('data/injury_news.json', 'r') as f:
+                        news = json.load(f)
+                        for item in news:
+                            if item.get('status') in ['OUT', 'DOUBTFUL']:
+                                news_triggers.append(item['player'])
+                except Exception as e:
+                    print(f"⚠️ Error loading news: {e}")
+
+            # Identify players for injury scenarios
+            # CRITICAL UPDATE: Only generate scenarios if there is ACTUAL NEWS
+            # We no longer speculate on "What if Star X is out?" unless news confirms it.
+            
+            home_top_usage = []
+            for p in home_roster:
+                if p['name'] in news_triggers:
+                    home_top_usage.append(p)
+
+            away_top_usage = []
+            for p in away_roster:
+                if p['name'] in news_triggers:
+                    away_top_usage.append(p)
             
             for star in home_top_usage:
                 star_name = star['name']
@@ -463,8 +453,12 @@ class ScenarioEngine:
         if all_predictions:
             final_df = pd.concat(all_predictions, ignore_index=True)
             
-            # Filter for likely players
-            final_df = final_df[final_df['play_probability'] > 0.5].sort_values('play_probability', ascending=False)
+            # Filter for likely players OR injury scenarios
+            # We want to see the injury scenarios even if play_prob is low (it shouldn't be, but safe side)
+            final_df = final_df[
+                (final_df['play_probability'] > 0.5) | 
+                (final_df['scenario'] != 'BASE')
+            ].sort_values('play_probability', ascending=False)
             
             # Map team names
             TEAM_MAPPING = {

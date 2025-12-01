@@ -57,7 +57,7 @@ class PaperTrader:
         """Find bets from CSVs that haven't been processed yet"""
         # 1. Load all bet sheets
         final_files = glob.glob('data/final_bets_*.csv')
-        all_files = glob.glob('data/betting_sheet_*.csv')
+        all_files = glob.glob('data/all_bets_*.csv')
         
         pending_bets = []
         
@@ -68,22 +68,32 @@ class PaperTrader:
                 if not df.empty:
                     df['Portfolio'] = 'Selected'
                     df['SourceFile'] = f
+                    # Rename columns to match expected format
+                    if 'bm_line' in df.columns:
+                        df = df.rename(columns={
+                            'bm_line': 'Line', 
+                            'odds': 'Odds', 
+                            'scenario': 'Scenario',
+                            'bet': 'bet'
+                        })
                     pending_bets.append(df)
             except Exception as e:
                 print(f"Error reading {f}: {e}")
-            
-        # Process "All" bets (Portfolio B)
+
+        # Process "All Bets" (Portfolio B)
         for f in all_files:
             try:
                 df = pd.read_csv(f)
                 if not df.empty:
-                    df['Portfolio'] = 'All'
+                    df['Portfolio'] = 'All Bets'
                     df['SourceFile'] = f
-                    # Rename columns to match final_bets format if needed
-                    if 'model_pred' in df.columns:
+                    # Rename columns to match expected format
+                    if 'bm_line' in df.columns:
                         df = df.rename(columns={
-                            'model_pred': 'Model', 'bm_line': 'Line', 'edge': 'Edge', 
-                            'odds': 'Odds', 'bet': 'bet', 'scenario': 'Scenario'
+                            'bm_line': 'Line', 
+                            'odds': 'Odds', 
+                            'scenario': 'Scenario',
+                            'bet': 'bet'
                         })
                     pending_bets.append(df)
             except Exception as e:
@@ -128,6 +138,10 @@ class PaperTrader:
         try:
             box = boxscoretraditionalv3.BoxScoreTraditionalV3(game_id=game_id)
             players = box.get_data_frames()[0]
+            
+            # Construct full name if playerName missing
+            if 'playerName' not in players.columns and 'firstName' in players.columns:
+                players['playerName'] = players['firstName'] + ' ' + players['familyName']
             
             # Find player
             player_stat = players[players['playerName'] == target_player]
@@ -192,11 +206,15 @@ class PaperTrader:
             box = boxscoretraditionalv3.BoxScoreTraditionalV3(game_id=game_id)
             players = box.get_data_frames()[0]
             
+            # Construct full name if playerName missing
+            if 'playerName' not in players.columns and 'firstName' in players.columns:
+                players['playerName'] = players['firstName'] + ' ' + players['familyName']
+            
             # Fuzzy match player name
             player = players[players['playerName'] == player_name]
             if player.empty:
                 # Try partial match
-                player = players[players['playerName'].str.contains(player_name.split()[-1])]
+                player = players[players['playerName'].str.contains(player_name.split()[-1], na=False)]
                 
             if not player.empty:
                 stats = player.iloc[0]
@@ -246,6 +264,11 @@ class PaperTrader:
                 scenario = row['Scenario']
                 portfolio = row['Portfolio']
                 
+                # 1. Validate Data
+                if pd.isna(team) or pd.isna(date):
+                    print(f"  ⚠️  Skipping row with missing Team/Date: {player}")
+                    continue
+                    
                 # 1. Get Game ID
                 game_id = self.get_game_id(team, date)
                 if not game_id:
@@ -253,6 +276,10 @@ class PaperTrader:
                     continue
                     
                 # 2. Verify Scenario
+                if pd.isna(scenario) or not isinstance(scenario, str):
+                    print(f"  ⚠️  Invalid scenario for {player}: {scenario}")
+                    continue
+                    
                 condition_met, reason = self.verify_scenario(scenario, game_id, None, None)
                 if not condition_met:
                     print(f"  ⚪ VOID: {player} ({scenario}) - {reason}")

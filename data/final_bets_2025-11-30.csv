@@ -1,6 +1,0 @@
-player,team,opponent,game_time,scenario,market,model_pred,bm_line,edge,odds,bet,minutes,matchup,priority
-Jeremy Sochan,San Antonio Spurs,Minnesota Timberwolves,2025-12-01T00:00:00Z,De'Aaron Fox_OUT,PTS,18.2,6.5,11.7,1.87,OVER,30.94046392420347,San Antonio Spurs vs Minnesota Timberwolves,362.0034279131806
-Luguentz Dort,Oklahoma City Thunder,Portland Trail Blazers,2025-11-30T23:00:00Z,Shai Gilgeous-Alexander_OUT,PTS,17.2,7.5,9.7,1.8,OVER,30.816310118040864,Oklahoma City Thunder vs Portland Trail Blazers,298.91820814499636
-Keegan Murray,Sacramento Kings,Memphis Grizzlies,2025-12-01T02:00:00Z,DeMar DeRozan_OUT,PTS,25.8,17.5,8.3,1.85,OVER,34.416394016689274,Sacramento Kings vs Memphis Grizzlies,285.656070338521
-Tyrese Maxey,Philadelphia 76ers,Atlanta Hawks,2025-11-30T23:00:00Z,Paul George_OUT,REB,11.5,3.5,8.0,2.14,OVER,34.7491749668077,Philadelphia 76ers vs Atlanta Hawks,277.9933997344616
-Jalen Johnson,Atlanta Hawks,Philadelphia 76ers,2025-11-30T23:00:00Z,BASE,PTS,14.6,23.5,-8.9,1.96,UNDER,29.57048753528711,Atlanta Hawks vs Philadelphia 76ers,263.1773390640553
