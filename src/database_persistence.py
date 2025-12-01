@@ -9,7 +9,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from setup import (
     Base, PredictionsLog, BettingSheetLog, 
-    PaperTradingResults, NewsLog
+    PaperTradingResults, NewsLog, SentAlerts
 )
 
 
@@ -236,6 +236,47 @@ def save_news_to_db(news_list, fetch_date, db_path='data/courtvision.db'):
         session.rollback()
         print(f"  ✗ Error saving news to database: {e}")
         return 0
+    finally:
+        session.close()
+
+
+def check_alert_sent(tweet_id, db_path='data/courtvision.db'):
+    """
+    Check if an alert has already been sent for this tweet.
+    
+    Args:
+        tweet_id: Unique ID of the tweet
+        db_path: Path to database
+        
+    Returns:
+        bool: True if already sent, False otherwise
+    """
+    session = get_session(db_path)
+    try:
+        exists = session.query(SentAlerts).filter_by(tweet_id=str(tweet_id)).first() is not None
+        return exists
+    finally:
+        session.close()
+
+
+def save_sent_alert(tweet_id, db_path='data/courtvision.db'):
+    """
+    Record that an alert has been sent.
+    
+    Args:
+        tweet_id: Unique ID of the tweet
+        db_path: Path to database
+    """
+    session = get_session(db_path)
+    try:
+        alert = SentAlerts(tweet_id=str(tweet_id))
+        session.add(alert)
+        session.commit()
+        return True
+    except Exception as e:
+        session.rollback()
+        print(f"  ⚠️ Error saving sent alert: {e}")
+        return False
     finally:
         session.close()
 

@@ -189,6 +189,19 @@ class NewsLog(Base):
     )
 
 
+class SentAlerts(Base):
+    """Track sent alerts to prevent duplicates"""
+    __tablename__ = 'sent_alerts'
+    
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tweet_id = Column(String, unique=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    __table_args__ = (
+        Index('idx_sent_tweet_id', 'tweet_id'),
+    )
+
+
 
 def init_database(db_path='data/courtvision.db'):
     """

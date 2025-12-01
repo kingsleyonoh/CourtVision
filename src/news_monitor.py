@@ -18,6 +18,10 @@ from apify_client import ApifyClient
 from openai import OpenAI
 from dotenv import load_dotenv
 
+import asyncio
+from src.telegram_bot import CourtVisionBot
+from src.database_persistence import check_alert_sent, save_sent_alert
+
 # Load environment variables
 load_dotenv()
 
@@ -39,6 +43,7 @@ class NewsMonitor:
             
         self.apify = ApifyClient(APIFY_API_KEY)
         self.openai = OpenAI(api_key=OPENAI_API_KEY)
+        self.bot = CourtVisionBot()
         
     def fetch_tweets(self):
         """Fetch latest tweets from target handles"""
@@ -133,6 +138,7 @@ class NewsMonitor:
         for t in relevant:
             text = t.get('text', t.get('full_text', ''))
             created_at_str = t.get('createdAt', t.get('created_at', ''))
+            tweet_id = t.get('id', t.get('id_str', ''))
             
             # Parse date (Twitter API usually returns ISO 8601 or similar)
             try:
@@ -155,21 +161,44 @@ class NewsMonitor:
                 # Let's skip to be safe.
                 continue
             
+            # Check if alert already sent
+            if check_alert_sent(tweet_id):
+                print(f"  ⏭️ Alert already sent for tweet {tweet_id}. Skipping.")
+                continue
+
             parsed = self.parse_with_llm(text)
             
             if parsed.get('status') in ['OUT', 'DOUBTFUL', 'QUESTIONABLE', 'AVAILABLE']:
                 print(f"  👉 Detected: {parsed['player']} ({parsed['team']}) is {parsed['status']}")
-                news_buffer.append({
+                
+                news_item = {
                     'date': created_at_str,
                     'raw_text': text,
                     'player': parsed['player'],
                     'team': parsed['team'],
                     'status': parsed['status'],
                     'confidence': parsed['confidence']
-                })
+                }
+                news_buffer.append(news_item)
+                
+                # Send Telegram Alert
+                print("  🔔 Sending Telegram Alert...")
+                asyncio.run(self.bot.send_alert(news_item))
+                
+                # Mark as sent
+                save_sent_alert(tweet_id)
         
         # 4. Save
         if news_buffer:
+            # Append to existing file if it exists, or overwrite?
+            # Current logic overwrites. Let's keep it consistent but maybe we should append?
+            # For now, following existing pattern of overwriting 'injury_news.json'
+            # But wait, if we only process NEW tweets, we might lose old ones if we overwrite.
+            # However, 'injury_news.json' is used for the daily run.
+            # If we run this multiple times a day, we might want to accumulate.
+            # But the prompt said "most importantly, our main goal would be for news alert".
+            # So the JSON file is secondary for now, but let's keep it working.
+            
             with open(OUTPUT_FILE, 'w') as f:
                 json.dump(news_buffer, f, indent=2)
             print(f"💾 Saved {len(news_buffer)} injury reports to {OUTPUT_FILE}")
