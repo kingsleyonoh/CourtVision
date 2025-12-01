@@ -1,0 +1,49 @@
+[2025-12-01 11:56:58] [INFO] Test message
+[2025-12-01 11:56:58] [INFO] Output already exists: C:\Users\harri\AppData\Local\Temp\pytest-of-harri\pytest-2\test_check_skip_with_existing_0\test_output.csv
+[2025-12-01 11:56:58] [INFO] Skipping test_pipeline. Use --force to re-run.
+[2025-12-01 12:03:52] [INFO] ================================================================================
+[2025-12-01 12:03:52] [INFO] STARTING PREDICTION PIPELINE (Daily Operation)
+[2025-12-01 12:03:52] [INFO] ================================================================================
+[2025-12-01 12:03:52] [ERROR] Configuration validation failed: Missing trained models. Run --retrain first. Missing: ['data/models/will_play_classifier.pkl']
+[2025-12-01 12:06:49] [INFO] ================================================================================
+[2025-12-01 12:06:49] [INFO] STARTING PREDICTION PIPELINE (Daily Operation)
+[2025-12-01 12:06:49] [INFO] ================================================================================
+[2025-12-01 12:06:49] [INFO] Output already exists: data/predictions_2025-12-01.csv
+[2025-12-01 12:06:49] [INFO] Skipping predict. Use --force to re-run.
+[2025-12-01 12:07:59] [INFO] ================================================================================
+[2025-12-01 12:07:59] [INFO] STARTING PREDICTION PIPELINE (Daily Operation)
+[2025-12-01 12:07:59] [INFO] ================================================================================
+[2025-12-01 12:07:59] [INFO] Output already exists: data/predictions_2025-12-01.csv
+[2025-12-01 12:07:59] [INFO] Skipping predict. Use --force to re-run.
+[2025-12-01 12:08:09] [INFO] ================================================================================
+[2025-12-01 12:08:09] [INFO] STARTING PREDICTION PIPELINE (Daily Operation)
+[2025-12-01 12:08:09] [INFO] ================================================================================
+[2025-12-01 12:08:09] [INFO] Step 1/6: Ingesting latest NBA games...
+[2025-12-01 12:08:22] [ERROR] Prediction pipeline failed: 'charmap' codec can't encode character '\u2713' in position 31: character maps to <undefined>
+[2025-12-01 12:08:52] [INFO] ================================================================================
+[2025-12-01 12:08:52] [INFO] STARTING PREDICTION PIPELINE (Daily Operation)
+[2025-12-01 12:08:52] [INFO] ================================================================================
+[2025-12-01 12:08:52] [INFO] Step 1/6: Ingesting latest NBA games...
+[2025-12-01 12:09:04] [ERROR] Prediction pipeline failed: 'charmap' codec can't encode character '\u2713' in position 31: character maps to <undefined>
+[2025-12-01 12:10:06] [INFO] ================================================================================
+[2025-12-01 12:10:06] [INFO] STARTING PREDICTION PIPELINE (Daily Operation)
+[2025-12-01 12:10:06] [INFO] ================================================================================
+[2025-12-01 12:10:06] [INFO] Step 1/6: Ingesting latest NBA games...
+[2025-12-01 12:10:18] [ERROR] Prediction pipeline failed: 'charmap' codec can't encode character '\u2713' in position 31: character maps to <undefined>
+[2025-12-01 12:18:24] [INFO] ================================================================================
+[2025-12-01 12:18:24] [INFO] STARTING PREDICTION PIPELINE (Daily Operation)
+[2025-12-01 12:18:24] [INFO] ================================================================================
+[2025-12-01 12:18:24] [INFO] Step 1/6: Ingesting latest NBA games...
+[2025-12-01 12:18:36] [INFO]   Ingested 26306 recent games
+[2025-12-01 12:18:36] [INFO] Step 2/6: Fetching active players from TheOddsAPI...
+[2025-12-01 12:18:45] [INFO]   Found 105 active players
+[2025-12-01 12:18:45] [INFO] Step 3/6: Generating predictions and scenarios...
+[2025-12-01 12:19:23] [INFO]   Predictions generated
+[2025-12-01 12:19:23] [INFO] Step 4/6: Filtering to active players...
+[2025-12-01 12:19:23] [INFO] Step 5/6: Generating bet sheet with odds comparison...
+[2025-12-01 12:19:29] [INFO]   Generated 20 final bets, 24 total
+[2025-12-01 12:19:29] [INFO] Step 6/6: Saving to database...
+[2025-12-01 12:19:29] [INFO] Prediction pipeline completed successfully
+[2025-12-01 12:23:06] [INFO] Test message
+[2025-12-01 12:23:06] [INFO] Output already exists: C:\Users\harri\AppData\Local\Temp\pytest-of-harri\pytest-3\test_check_skip_with_existing_0\test_output.csv
+[2025-12-01 12:23:06] [INFO] Skipping test_pipeline. Use --force to re-run.

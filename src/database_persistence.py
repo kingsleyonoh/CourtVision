@@ -1,0 +1,383 @@
+"""
+Database persistence module for CourtVision.
+Handles saving and retrieving data from the database for historical tracking and P&L analysis.
+"""
+
+import pandas as pd
+from datetime import datetime, date
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from setup import (
+    Base, PredictionsLog, BettingSheetLog, 
+    PaperTradingResults, NewsLog
+)
+
+
+def get_session(db_path='data/courtvision.db'):
+    """
+    Create a database session.
+    
+    Args:
+        db_path: Path to SQLite database
+        
+    Returns:
+        Session: SQLAlchemy session
+    """
+    engine = create_engine(f'sqlite:///{db_path}', echo=False)
+    Session = sessionmaker(bind=engine)
+    return Session()
+
+
+def save_predictions_to_db(predictions_df, prediction_date, db_path='data/courtvision.db'):
+    """
+    Save predictions to database.
+    
+    Args:
+        predictions_df: DataFrame with columns [player, Team_Full, Opponent_Full, scenario, minutes, pts, reb, ast, play_probability]
+        prediction_date: Date of predictions (datetime.date or datetime.datetime)
+        db_path: Path to database
+        
+    Returns:
+        int: Number of records inserted
+    """
+    if len(predictions_df) == 0:
+        print("  ⚠️  No predictions to save to database")
+        return 0
+    
+    session = get_session(db_path)
+    
+    try:
+        # Convert date to datetime if needed
+        if isinstance(prediction_date, date) and not isinstance(prediction_date, datetime):
+            prediction_date = datetime.combine(prediction_date, datetime.min.time())
+        
+        records_inserted = 0
+        
+        for _, row in predictions_df.iterrows():
+            record = PredictionsLog(
+                prediction_date=prediction_date,
+                player_name=row['player'],
+                team=row.get('Team_Full', row.get('Team', '')),
+                opponent=row.get('Opponent_Full', row.get('Opponent', '')),
+                scenario=row.get('scenario', 'base'),
+                predicted_minutes=float(row['minutes']),
+                predicted_pts=float(row['pts']),
+                predicted_reb=float(row['reb']),
+                predicted_ast=float(row['ast']),
+                play_probability=float(row['play_probability']) if 'play_probability' in row else None
+            )
+            session.add(record)
+            records_inserted += 1
+        
+        session.commit()
+        print(f"  ✓ Saved {records_inserted} predictions to database")
+        return records_inserted
+        
+    except Exception as e:
+        session.rollback()
+        print(f"  ✗ Error saving predictions to database: {e}")
+        return 0
+    finally:
+        session.close()
+
+
+def save_betting_sheet_to_db(bets_df, bet_date, db_path='data/courtvision.db'):
+    """
+    Save betting sheet to database.
+    
+    Args:
+        bets_df: DataFrame with bet recommendations
+        bet_date: Date of bets
+        db_path: Path to database
+        
+    Returns:
+        int: Number of records inserted
+    """
+    if len(bets_df) == 0:
+        print("  ⚠️  No bets to save to database")
+        return 0
+    
+    session = get_session(db_path)
+    
+    try:
+        if isinstance(bet_date, date) and not isinstance(bet_date, datetime):
+            bet_date = datetime.combine(bet_date, datetime.min.time())
+        
+        records_inserted = 0
+        
+        for _, row in bets_df.iterrows():
+            record = BettingSheetLog(
+                bet_date=bet_date,
+                player_name=row['Player'],
+                team=row.get('Team', row.get('Team_Full', '')),
+                market=row.get('Market', ''),
+                bet_type=row.get('Bet_Type', row.get('bet_type', '')),
+                our_line=float(row.get('Our_Line', row.get('our_line', 0))),
+                bookmaker_line=float(row.get('Bookmaker_Line', 0)) if 'Bookmaker_Line' in row else None,
+                edge=float(row.get('Edge', row.get('edge', 0))),
+                confidence=float(row['Confidence']) if 'Confidence' in row else None,
+                scenario=row.get('Scenario', row.get('scenario', '')),
+                portfolio=row.get('Portfolio', 'Selected')
+            )
+            session.add(record)
+            records_inserted += 1
+        
+        session.commit()
+        print(f"  ✓ Saved {records_inserted} bet recommendations to database")
+        return records_inserted
+        
+    except Exception as e:
+        session.rollback()
+        print(f"  ✗ Error saving betting sheet to database: {e}")
+        return 0
+    finally:
+        session.close()
+
+
+def save_paper_trade_results_to_db(results_df, db_path='data/courtvision.db'):
+    """
+    Save paper trading results to database.
+    
+    Args:
+        results_df: DataFrame with paper trading results
+        db_path: Path to database
+        
+    Returns:
+        int: Number of records inserted
+    """
+    if len(results_df) == 0:
+        print("  ⚠️  No paper trading results to save to database")
+        return 0
+    
+    session = get_session(db_path)
+    
+    try:
+        records_inserted = 0
+        
+        for _, row in results_df.iterrows():
+            # Parse dates
+            bet_date = pd.to_datetime(row['Date']) if 'Date' in row else datetime.now()
+            settlement_date = pd.to_datetime(row['Settlement_Date']) if 'Settlement_Date' in row else bet_date
+            
+            record = PaperTradingResults(
+                bet_date=bet_date,
+                settlement_date=settlement_date,
+                player_name=row['Player'],
+                team=row.get('Team', ''),
+                market=row['Market'],
+                bet_type=row['Bet_Type'],
+                line=float(row['Line']),
+                odds=int(row['Odds']),
+                actual_result=float(row['Actual']) if 'Actual' in row and pd.notna(row['Actual']) else None,
+                outcome=row['Result'],
+                pnl=float(row['PnL']),
+                stake=float(row.get('Stake', 0)),
+                portfolio=row.get('Portfolio', 'Selected'),
+                scenario_condition_met=bool(row.get('Condition_Met', True)) if 'Condition_Met' in row else None,
+                scenario_condition_note=row.get('Condition_Note', '')
+            )
+            session.add(record)
+            records_inserted += 1
+        
+        session.commit()
+        print(f"  ✓ Saved {records_inserted} paper trading results to database")
+        return records_inserted
+        
+    except Exception as e:
+        session.rollback()
+        print(f"  ✗ Error saving paper trading results to database: {e}")
+        return 0
+    finally:
+        session.close()
+
+
+def save_news_to_db(news_list, fetch_date, db_path='data/courtvision.db'):
+    """
+    Save injury news to database.
+    
+    Args:
+        news_list: List of dicts with keys [player, team, status, confidence, raw_text, source]
+        fetch_date: Date news was fetched
+        db_path: Path to database
+        
+    Returns:
+        int: Number of records inserted
+    """
+    if not news_list or len(news_list) == 0:
+        print("  ⚠️  No news to save to database")
+        return 0
+    
+    session = get_session(db_path)
+    
+    try:
+        if isinstance(fetch_date, date) and not isinstance(fetch_date, datetime):
+            fetch_date = datetime.combine(fetch_date, datetime.min.time())
+        
+        records_inserted = 0
+        
+        for news_item in news_list:
+            record = NewsLog(
+                fetch_date=fetch_date,
+                player_name=news_item['player'],
+                team=news_item['team'],
+                status=news_item['status'],
+                confidence=news_item.get('confidence', 'LOW'),
+                raw_text=news_item.get('raw_text', ''),
+                source=news_item.get('source', '')
+            )
+            session.add(record)
+            records_inserted += 1
+        
+        session.commit()
+        print(f"  ✓ Saved {records_inserted} injury news items to database")
+        return records_inserted
+        
+    except Exception as e:
+        session.rollback()
+        print(f"  ✗ Error saving news to database: {e}")
+        return 0
+    finally:
+        session.close()
+
+
+def get_predictions_for_date(target_date, db_path='data/courtvision.db'):
+    """
+    Retrieve predictions for a specific date.
+    
+    Args:
+        target_date: Date to query (datetime.date or datetime.datetime)
+        db_path: Path to database
+        
+    Returns:
+        pd.DataFrame: Predictions for the given date
+    """
+    session = get_session(db_path)
+    
+    try:
+        if isinstance(target_date, date) and not isinstance(target_date, datetime):
+            start_datetime = datetime.combine(target_date, datetime.min.time())
+            end_datetime = datetime.combine(target_date, datetime.max.time())
+        else:
+            start_datetime = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
+            end_datetime = target_date.replace(hour=23, minute=59, second=59, microsecond=999999)
+        
+        records = session.query(PredictionsLog).filter(
+            PredictionsLog.prediction_date >= start_datetime,
+            PredictionsLog.prediction_date <= end_datetime
+        ).all()
+        
+        if not records:
+            return pd.DataFrame()
+        
+        data = [{
+            'player': r.player_name,
+            'team': r.team,
+            'opponent': r.opponent,
+            'scenario': r.scenario,
+            'minutes': r.predicted_minutes,
+            'pts': r.predicted_pts,
+            'reb': r.predicted_reb,
+            'ast': r.predicted_ast,
+            'play_probability': r.play_probability
+        } for r in records]
+        
+        return pd.DataFrame(data)
+        
+    finally:
+        session.close()
+
+
+def calculate_total_pnl(start_date, end_date, portfolio='All', db_path='data/courtvision.db'):
+    """
+    Calculate total P&L over a date range.
+    
+    Args:
+        start_date: Start date (inclusive)
+        end_date: End date (inclusive)
+        portfolio: Filter by portfolio ('All', 'Selected', or None for all)
+        db_path: Path to database
+        
+    Returns:
+        dict: P&L summary with total, win_rate, num_bets
+    """
+    session = get_session(db_path)
+    
+    try:
+        if isinstance(start_date, date) and not isinstance(start_date, datetime):
+            start_date = datetime.combine(start_date, datetime.min.time())
+        if isinstance(end_date, date) and not isinstance(end_date, datetime):
+            end_date = datetime.combine(end_date, datetime.max.time())
+        
+        query = session.query(PaperTradingResults).filter(
+            PaperTradingResults.settlement_date >= start_date,
+            PaperTradingResults.settlement_date <= end_date
+        )
+        
+        if portfolio and portfolio != 'All':
+            query = query.filter(PaperTradingResults.portfolio == portfolio)
+        
+        results = query.all()
+        
+        if not results:
+            return {
+                'total_pnl': 0.0,
+                'num_bets': 0,
+                'wins': 0,
+                'losses': 0,
+                'win_rate': 0.0,
+                'avg_pnl_per_bet': 0.0
+            }
+        
+        total_pnl = sum(r.pnl for r in results)
+        wins = sum(1 for r in results if r.outcome == 'WIN')
+        losses = sum(1 for r in results if r.outcome == 'LOSS')
+        num_bets = len(results)
+        
+        return {
+            'total_pnl': total_pnl,
+            'num_bets': num_bets,
+            'wins': wins,
+            'losses': losses,
+            'win_rate': wins / num_bets if num_bets > 0 else 0.0,
+            'avg_pnl_per_bet': total_pnl / num_bets if num_bets > 0 else 0.0
+        }
+        
+    finally:
+        session.close()
+
+
+def get_paper_trading_summary(days=30, db_path='data/courtvision.db'):
+    """
+    Get summary of paper trading performance over last N days.
+    
+    Args:
+        days: Number of days to look back
+        db_path: Path to database
+        
+    Returns:
+        dict: Performance summary
+    """
+    from datetime import timedelta
+    
+    end_date = datetime.now()
+    start_date = end_date - timedelta(days=days)
+    
+    return calculate_total_pnl(start_date, end_date, portfolio=None, db_path=db_path)
+
+
+if __name__ == '__main__':
+    # Test database persistence
+    print("=== Testing Database Persistence ===\n")
+    
+    # Example: Calculate P&L
+    from datetime import timedelta
+    end_date = datetime.now()
+    start_date = end_date - timedelta(days=30)
+    
+    pnl_summary = calculate_total_pnl(start_date, end_date)
+    
+    print("P&L Summary (Last 30 days):")
+    print(f"  Total P&L: {pnl_summary['total_pnl']:.2f}")
+    print(f"  Number of Bets: {pnl_summary['num_bets']}")
+    print(f"  Win Rate: {pnl_summary['win_rate']:.1%}")
+    print(f"  Avg P&L per Bet: {pnl_summary['avg_pnl_per_bet']:.2f}")

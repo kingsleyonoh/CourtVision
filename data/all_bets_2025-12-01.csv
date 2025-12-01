@@ -1,18 +1,25 @@
-player,team,opponent,game_time,scenario,market,model_pred,bm_line,edge,odds,bet,minutes,matchup,priority
-Lauri Markkanen,Utah Jazz,Houston Rockets,2025-11-30T20:00:00Z,BASE,PTS,16.4,24.5,-8.1,1.85,UNDER,30.470345754886328,Utah Jazz vs Houston Rockets,246.80980061457925
-Nickeil Alexander-Walker,Minnesota Timberwolves,San Antonio Spurs,2025-12-01T00:00:00Z,BASE,PTS,11.6,19.5,-7.9,1.83,UNDER,27.42831215708834,Minnesota Timberwolves vs San Antonio Spurs,216.68366604099788
-Jalen Johnson,Atlanta Hawks,Philadelphia 76ers,2025-11-30T23:00:00Z,BASE,PTS,14.6,22.5,-7.9,1.83,UNDER,29.57048753528711,Atlanta Hawks vs Philadelphia 76ers,233.60685152876817
-Donovan Mitchell,Cleveland Cavaliers,Boston Celtics,2025-11-30T23:00:00Z,BASE,PTS,21.0,28.5,-7.5,1.91,UNDER,30.85915875754984,Cleveland Cavaliers vs Boston Celtics,231.4436906816238
-Amen Thompson,Houston Rockets,Utah Jazz,2025-11-30T20:00:00Z,BASE,PTS,11.2,17.5,-6.3,1.77,UNDER,26.205100941934635,Houston Rockets vs Utah Jazz,165.0921359341882
-Keyonte George,Utah Jazz,Houston Rockets,2025-11-30T20:00:00Z,BASE,REB,8.7,3.5,5.2,1.56,OVER,30.663509799793133,Utah Jazz vs Houston Rockets,159.4502509589243
-Jalen Johnson,Atlanta Hawks,Philadelphia 76ers,2025-11-30T23:00:00Z,BASE,REB,3.4,8.5,-5.1,2.1,UNDER,29.57048753528711,Atlanta Hawks vs Philadelphia 76ers,150.80948642996427
-Zaccharie Risacher,Atlanta Hawks,Philadelphia 76ers,2025-11-30T23:00:00Z,BASE,PTS,16.5,11.5,5.0,1.85,OVER,29.98707084386925,Atlanta Hawks vs Philadelphia 76ers,149.93535421934627
-Evan Mobley,Cleveland Cavaliers,Boston Celtics,2025-11-30T23:00:00Z,BASE,PTS,14.7,19.5,-4.8,1.94,UNDER,28.328695174362885,Cleveland Cavaliers vs Boston Celtics,135.97773683694183
-Evan Mobley,Cleveland Cavaliers,Boston Celtics,2025-11-30T23:00:00Z,BASE,REB,4.7,9.5,-4.8,2.12,UNDER,28.328695174362885,Cleveland Cavaliers vs Boston Celtics,135.97773683694183
-Alperen Sengun,Houston Rockets,Utah Jazz,2025-11-30T20:00:00Z,BASE,REB,4.8,9.5,-4.7,1.69,UNDER,30.035318134436185,Houston Rockets vs Utah Jazz,141.16599523185008
-Donovan Mitchell,Cleveland Cavaliers,Boston Celtics,2025-11-30T23:00:00Z,BASE,REB,8.0,4.5,3.5,2.04,OVER,30.85915875754984,Cleveland Cavaliers vs Boston Celtics,108.00705565142444
-Keyonte George,Utah Jazz,Houston Rockets,2025-11-30T20:00:00Z,BASE,AST,3.1,6.5,-3.4,1.65,UNDER,30.663509799793133,Utah Jazz vs Houston Rockets,104.25593331929664
-Amen Thompson,Houston Rockets,Utah Jazz,2025-11-30T20:00:00Z,BASE,REB,3.2,6.5,-3.3,2.16,UNDER,26.205100941934635,Houston Rockets vs Utah Jazz,86.47683310838428
-Jalen Johnson,Atlanta Hawks,Philadelphia 76ers,2025-11-30T23:00:00Z,BASE,AST,4.3,7.5,-3.2,1.69,UNDER,29.57048753528711,Atlanta Hawks vs Philadelphia 76ers,94.62556011291876
-Alperen Sengun,Houston Rockets,Utah Jazz,2025-11-30T20:00:00Z,BASE,PTS,18.3,20.5,-2.2,1.91,UNDER,30.035318134436185,Houston Rockets vs Utah Jazz,66.07769989575961
-Alperen Sengun,Houston Rockets,Utah Jazz,2025-11-30T20:00:00Z,BASE,AST,3.3,5.5,-2.2,2.18,UNDER,30.035318134436185,Houston Rockets vs Utah Jazz,66.07769989575961
+player,team,opponent,game_time,scenario,market,model_pred,bm_line,edge,odds,bet,minutes
+Lauri Markkanen,Utah Jazz,Houston Rockets,2025-11-30T20:00:00Z,BASE,PTS,16.4,24.5,-8.1,1.85,UNDER,30.470345754886328
+Nickeil Alexander-Walker,Minnesota Timberwolves,San Antonio Spurs,2025-12-01T00:00:00Z,BASE,PTS,11.6,19.5,-7.9,1.82,UNDER,27.42831215708834
+Jalen Johnson,Atlanta Hawks,Philadelphia 76ers,2025-11-30T23:00:00Z,BASE,PTS,14.6,22.5,-7.9,1.82,UNDER,29.57048753528711
+Donovan Mitchell,Cleveland Cavaliers,Boston Celtics,2025-11-30T23:00:00Z,BASE,PTS,21.0,28.5,-7.5,1.89,UNDER,30.85915875754984
+Amen Thompson,Houston Rockets,Utah Jazz,2025-11-30T20:00:00Z,BASE,PTS,11.2,17.5,-6.3,1.77,UNDER,26.205100941934635
+Onyeka Okongwu,Atlanta Hawks,Philadelphia 76ers,2025-11-30T23:00:00Z,BASE,PTS,10.1,15.5,-5.4,1.85,UNDER,26.215278628401087
+Keyonte George,Utah Jazz,Houston Rockets,2025-11-30T20:00:00Z,BASE,REB,8.7,3.5,5.2,1.56,OVER,30.663509799793133
+Jalen Johnson,Atlanta Hawks,Philadelphia 76ers,2025-11-30T23:00:00Z,BASE,REB,3.4,8.5,-5.1,2.1,UNDER,29.57048753528711
+Zaccharie Risacher,Atlanta Hawks,Philadelphia 76ers,2025-11-30T23:00:00Z,BASE,PTS,16.5,11.5,5.0,1.85,OVER,29.98707084386925
+Evan Mobley,Cleveland Cavaliers,Boston Celtics,2025-11-30T23:00:00Z,BASE,PTS,14.7,19.5,-4.8,1.98,UNDER,28.328695174362885
+Evan Mobley,Cleveland Cavaliers,Boston Celtics,2025-11-30T23:00:00Z,BASE,REB,4.7,9.5,-4.8,2.12,UNDER,28.328695174362885
+Alperen Sengun,Houston Rockets,Utah Jazz,2025-11-30T20:00:00Z,BASE,REB,4.8,9.5,-4.7,1.71,UNDER,30.035318134436185
+John Collins,Utah Jazz,Houston Rockets,2025-11-30T20:00:00Z,BASE,AST,4.5,0.5,4.0,1.73,OVER,29.859407085928776
+Bruce Brown,New Orleans Pelicans,Los Angeles Lakers,2025-12-01T02:30:00Z,BASE,REB,7.2,3.5,3.7,2.18,OVER,25.12563969218495
+Donovan Mitchell,Cleveland Cavaliers,Boston Celtics,2025-11-30T23:00:00Z,BASE,REB,8.0,4.5,3.5,2.04,OVER,30.85915875754984
+Keyonte George,Utah Jazz,Houston Rockets,2025-11-30T20:00:00Z,BASE,AST,3.1,6.5,-3.4,1.65,UNDER,30.663509799793133
+Amen Thompson,Houston Rockets,Utah Jazz,2025-11-30T20:00:00Z,BASE,REB,3.2,6.5,-3.3,2.16,UNDER,26.205100941934635
+Jalen Johnson,Atlanta Hawks,Philadelphia 76ers,2025-11-30T23:00:00Z,BASE,AST,4.3,7.5,-3.2,1.68,UNDER,29.57048753528711
+John Collins,Utah Jazz,Houston Rockets,2025-11-30T20:00:00Z,BASE,REB,3.5,6.5,-3.0,1.65,UNDER,29.859407085928776
+Terance Mann,Atlanta Hawks,Philadelphia 76ers,2025-11-30T23:00:00Z,BASE,PTS,10.3,7.5,2.8,1.89,OVER,26.25159919447344
+Onyeka Okongwu,Atlanta Hawks,Philadelphia 76ers,2025-11-30T23:00:00Z,BASE,REB,4.0,6.5,-2.5,2.06,UNDER,26.215278628401087
+Bruce Brown,New Orleans Pelicans,Los Angeles Lakers,2025-12-01T02:30:00Z,BASE,PTS,9.8,7.5,2.3,1.94,OVER,25.12563969218495
+Alperen Sengun,Houston Rockets,Utah Jazz,2025-11-30T20:00:00Z,BASE,PTS,18.3,20.5,-2.2,1.93,UNDER,30.035318134436185
+Alperen Sengun,Houston Rockets,Utah Jazz,2025-11-30T20:00:00Z,BASE,AST,3.3,5.5,-2.2,2.18,UNDER,30.035318134436185

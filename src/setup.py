@@ -94,6 +94,102 @@ class BacktestLogs(Base):
     )
 
 
+class PredictionsLog(Base):
+    """Store all daily predictions for historical tracking"""
+    __tablename__ = 'predictions_log'
+    
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    prediction_date = Column(DateTime, nullable=False)
+    player_name = Column(String, nullable=False)
+    team = Column(String, nullable=False)
+    opponent = Column(String, nullable=False)
+    scenario = Column(String, nullable=False)  # 'base' or injury scenario description
+    predicted_minutes = Column(Float, nullable=False)
+    predicted_pts = Column(Float, nullable=False)
+    predicted_reb = Column(Float, nullable=False)
+    predicted_ast = Column(Float, nullable=False)
+    play_probability = Column(Float, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    __table_args__ = (
+        Index('idx_prediction_date', 'prediction_date'),
+        Index('idx_prediction_player_date', 'player_name', 'prediction_date'),
+    )
+
+
+class BettingSheetLog(Base):
+    """Store generated bet sheets for historical tracking"""
+    __tablename__ = 'betting_sheet_log'
+    
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    bet_date = Column(DateTime, nullable=False)
+    player_name = Column(String, nullable=False)
+    team = Column(String, nullable=False)
+    market = Column(String, nullable=False)  # player_points, player_rebounds, player_assists
+    bet_type = Column(String, nullable=False)  # OVER or UNDER
+    our_line = Column(Float, nullable=False)
+    bookmaker_line = Column(Float, nullable=True)
+    edge = Column(Float, nullable=False)
+    confidence = Column(Float, nullable=True)
+    scenario = Column(String, nullable=True)
+    portfolio = Column(String, nullable=False)  # 'Selected' or 'All'
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    __table_args__ = (
+        Index('idx_bet_date', 'bet_date'),
+        Index('idx_bet_player_date', 'player_name', 'bet_date'),
+    )
+
+
+class PaperTradingResults(Base):
+    """Store paper trading outcomes for P&L tracking"""
+    __tablename__ = 'paper_trading_results'
+    
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    bet_date = Column(DateTime, nullable=False)
+    settlement_date = Column(DateTime, nullable=False)
+    player_name = Column(String, nullable=False)
+    team = Column(String, nullable=False)
+    market = Column(String, nullable=False)
+    bet_type = Column(String, nullable=False)  # OVER or UNDER
+    line = Column(Float, nullable=False)
+    odds = Column(Integer, nullable=False)
+    actual_result = Column(Float, nullable=True)
+    outcome = Column(String, nullable=False)  # WIN, LOSS, PUSH, VOID
+    pnl = Column(Float, nullable=False)
+    stake = Column(Float, nullable=False)
+    portfolio = Column(String, nullable=False)  # 'Selected' or 'All'
+    scenario_condition_met = Column(Boolean, nullable=True)
+    scenario_condition_note = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    __table_args__ = (
+        Index('idx_settlement_date', 'settlement_date'),
+        Index('idx_paper_trade_player_date', 'player_name', 'bet_date'),
+    )
+
+
+class NewsLog(Base):
+    """Store injury news history"""
+    __tablename__ = 'news_log'
+    
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    fetch_date = Column(DateTime, nullable=False)
+    player_name = Column(String, nullable=False)
+    team = Column(String, nullable=False)
+    status = Column(String, nullable=False)  # OUT, DOUBTFUL, QUESTIONABLE, AVAILABLE
+    confidence = Column(String, nullable=False)  # HIGH, LOW
+    raw_text = Column(String, nullable=True)
+    source = Column(String, nullable=True)  # Tweet author or source
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    __table_args__ = (
+        Index('idx_news_fetch_date', 'fetch_date'),
+        Index('idx_news_player', 'player_name', 'fetch_date'),
+    )
+
+
+
 def init_database(db_path='data/courtvision.db'):
     """
     Initialize the SQLite database with all tables.
