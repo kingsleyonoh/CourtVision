@@ -20,9 +20,8 @@ from dotenv import load_dotenv
 
 import asyncio
 from src.telegram_bot import CourtVisionBot
-from src.telegram_bot import CourtVisionBot
 from src.database_persistence import check_alert_sent, save_sent_alert, get_player_team
-from src.team_mapping import get_full_team_name
+from src.team_mapping import get_full_team_name, get_team_abbr
 
 # Load environment variables
 load_dotenv()
@@ -49,10 +48,9 @@ class NewsMonitor:
         
     def fetch_tweets(self):
         """Fetch latest tweets from target handles"""
-        print(f"📡 Fetching latest tweets from {TARGET_HANDLES}...")
+        print(f"[INFO] Fetching latest tweets from {TARGET_HANDLES}...")
         
         # Input for Apify Actor
-        # Using parameters provided by user for CJdippxWmn9uRfooo
         search_queries = [f"from:{handle}" for handle in TARGET_HANDLES]
         
         run_input = {
@@ -71,11 +69,11 @@ class NewsMonitor:
             
             # Fetch Results
             dataset_items = self.apify.dataset(run["defaultDatasetId"]).list_items().items
-            print(f"✅ Retrieved {len(dataset_items)} tweets.")
+            print(f"[OK] Retrieved {len(dataset_items)} tweets.")
             return dataset_items
             
         except Exception as e:
-            print(f"❌ Error fetching tweets: {e}")
+            print(f"[ERROR] Error fetching tweets: {e}")
             return []
 
     def filter_tweets(self, tweets):
@@ -87,7 +85,7 @@ class NewsMonitor:
             if any(k in text for k in KEYWORDS):
                 relevant_tweets.append(t)
                 
-        print(f"🔍 Filtered down to {len(relevant_tweets)} relevant injury tweets.")
+        print(f"[INFO] Filtered down to {len(relevant_tweets)} relevant injury tweets.")
         return relevant_tweets
 
     def parse_with_llm(self, tweet_text):
@@ -117,7 +115,7 @@ class NewsMonitor:
             return json.loads(content)
             
         except Exception as e:
-            print(f"⚠️ LLM Parse Error: {e}")
+            print(f"[WARN] LLM Parse Error: {e}")
             return {"status": "ERROR"}
 
     async def process_tweets(self):
@@ -131,7 +129,7 @@ class NewsMonitor:
         
         # 3. Parse & Accumulate
         news_buffer = []
-        print("🧠 Parsing with LLM...")
+        print("[INFO] Parsing with LLM...")
         
         # Define max age (24 hours)
         MAX_AGE_HOURS = 24
@@ -154,16 +152,19 @@ class NewsMonitor:
                 # Check age
                 age_hours = (now - tweet_date).total_seconds() / 3600
                 if age_hours > MAX_AGE_HOURS:
-                    print(f"  ⏳ Skipping old tweet ({age_hours:.1f}h old): {text[:30]}...")
+                    try:
+                        print(f"  [SKIP] Skipping old tweet ({age_hours:.1f}h old): {text[:30]}...")
+                    except UnicodeEncodeError:
+                        print(f"  [SKIP] Skipping old tweet ({age_hours:.1f}h old)")
                     continue
                     
             except Exception as e:
-                print(f"  ⚠️ Could not parse date '{created_at_str}': {e}")
+                print(f"  [WARN] Could not parse date '{created_at_str}': {e}")
                 continue
             
             # Check if alert already sent
             if check_alert_sent(tweet_id):
-                print(f"  ⏭️ Alert already sent for tweet {tweet_id}. Skipping.")
+                print(f"  [SKIP] Alert already sent for tweet {tweet_id}. Skipping.")
                 continue
 
             parsed = self.parse_with_llm(text)
@@ -176,51 +177,54 @@ class NewsMonitor:
                 # If LLM returned NONE or we just want to be sure, check DB
                 db_team = get_player_team(player_name)
                 if db_team:
-                    print(f"  ✅ Found team in DB: {player_name} -> {db_team}")
+                    print(f"  [OK] Found team in DB: {player_name} -> {db_team}")
                     team_name = db_team
                 elif team_name == 'NONE':
-                    print(f"  ⚠️ Team not found in DB or Tweet for {player_name}")
+                    print(f"  [WARN] Team not found in DB or Tweet for {player_name}")
                 
                 # Convert abbreviation to full team name
                 team_full_name = get_full_team_name(team_name)
                 
                 # 🛡️ Filter: Check if team is playing today
-                # We load active_players.json to get the list of teams playing today
-                active_teams = set()
+                is_playing_today = False
                 try:
-                    if os.path.exists('data/active_players.json'):
-                        with open('data/active_players.json', 'r') as f:
-                            data = json.load(f)
-                            # Extract teams from players dict
-                            for p_info in data.get('players', {}).values():
-                                if isinstance(p_info, list):
-                                    for game in p_info:
-                                        active_teams.add(game.get('home_team'))
-                                        active_teams.add(game.get('away_team'))
+                    with open('data/active_players.json', 'r') as f:
+                        active_data = json.load(f)
+                        for p, info in active_data.get('players', {}).items():
+                            if info and len(info) > 0:
+                                game = info[0]
+                                if team_full_name in [game['home_team'], game['away_team']]:
+                                    is_playing_today = True
+                                    break
+                                    
                 except Exception as e:
-                    print(f"  ⚠️ Could not load active teams: {e}")
-
-                # If we have active teams data, filter by it
-                if active_teams:
-                    # Fuzzy match or direct match
-                    if team_full_name not in active_teams:
-                        # Try to see if it matches any active team partially
-                        # (Simple check)
-                        is_playing = False
-                        for at in active_teams:
-                            if at and team_full_name and (at in team_full_name or team_full_name in at):
-                                is_playing = True
-                                team_full_name = at # Normalize to the active team name
-                                break
-                        
-                        if not is_playing:
-                            print(f"  🛑 Skipping alert: {team_full_name} is not playing today.")
-                            continue
+                    print(f"  [WARN] Could not verify schedule: {e}")
+                    is_playing_today = True # Default to True on error to be safe
                 
-                print(f"  👉 Detected: {player_name} ({team_full_name}) is {parsed['status']}")
+                if not is_playing_today:
+                    print(f"  [SKIP] {team_full_name} is not playing today. Skipping alert.")
+                    continue
+                
+                # ⚡ Impact Analysis (Only for OUT status)
+                impact_data = []
+                if parsed['status'] == 'OUT':
+                    try:
+                        # Initialize engine if not already done (lazy load)
+                        if not hasattr(self, 'engine'):
+                            print("  [INFO] Initializing ScenarioEngine for impact analysis...")
+                            from src.generate_scenarios import ScenarioEngine
+                            self.engine = ScenarioEngine()
+                        
+                        # Run analysis
+                        target_team_abbr = db_team if db_team else get_team_abbr(team_full_name)
+                        if target_team_abbr:
+                            impact_data = self.engine.analyze_impact(player_name, target_team_abbr)
+                    except Exception as e:
+                        print(f"  [WARN] Impact analysis failed: {e}")
+
+                print(f"  [DETECTED] {player_name} ({team_full_name}) is {parsed['status']}")
                 
                 # Construct Tweet URL
-                # Apify usually provides 'url' or 'twitterUrl', but if not, we build it.
                 tweet_url = t.get('url', t.get('twitterUrl', f"https://twitter.com/x/status/{tweet_id}"))
                 
                 news_item = {
@@ -230,12 +234,13 @@ class NewsMonitor:
                     'team': team_full_name,
                     'status': parsed['status'],
                     'confidence': parsed['confidence'],
-                    'url': tweet_url
+                    'url': tweet_url,
+                    'impact_analysis': impact_data  # Add impact data
                 }
                 news_buffer.append(news_item)
                 
                 # Send Telegram Alert
-                print("  🔔 Sending Telegram Alert...")
+                print("  [ALERT] Sending Telegram Alert...")
                 await self.bot.send_alert(news_item)
                 
                 # Mark as sent
@@ -245,7 +250,7 @@ class NewsMonitor:
         if news_buffer:
             with open(OUTPUT_FILE, 'w') as f:
                 json.dump(news_buffer, f, indent=2)
-            print(f"💾 Saved {len(news_buffer)} injury reports to {OUTPUT_FILE}")
+            print(f"Saved {len(news_buffer)} injury reports to {OUTPUT_FILE}")
         else:
             print("No new injury reports found.")
 

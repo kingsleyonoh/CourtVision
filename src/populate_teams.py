@@ -90,7 +90,8 @@ def populate_teams():
         count += 1
     
     session.commit()
-    print(f"✅ Updated {count} player teams in database.")
+    session.commit()
+    print(f"[OK] Updated {count} player teams in database.")
     session.close()
 
 if __name__ == "__main__":

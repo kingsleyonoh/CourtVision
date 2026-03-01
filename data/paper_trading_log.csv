@@ -1,19 +1,41 @@
 Date,Portfolio,Player,Team,Market,Bet,Line,Odds,Stake,Scenario,Condition_Met,Actual_Stat,Result,PnL,Bankroll
 2025-11-30a,Selected,Lauri Markkanen,Utah Jazz,PTS,UNDER,24.5,1.85,2034.0,BASE,Base scenario always active,18,WIN,1700.0000000000002,101700.0
 2025-11-30,Selected,Jalen Johnson,Atlanta Hawks,PTS,UNDER,22.5,1.83,1993.32,BASE,Base scenario always active,41,LOSS,-2034.0,99666.0
-2025-11-30,Selected,Donovan Mitchell,Cleveland Cavaliers,PTS,UNDER,28.5,1.91,2029.598424,BASE,Base scenario always active,18,WIN,1813.9211999999998,101479.9212
-2025-11-30,Selected,Amen Thompson,Houston Rockets,PTS,UNDER,17.5,1.77,2060.8542397295996,BASE,Base scenario always active,5,WIN,1562.79078648,103042.71198647999
+2025-11-30,Selected,Donovan Mitchell,Cleveland Cavaliers,PTS,UNDER,28.5,1.91,2029.598424,BASE,Base scenario always active,18,WIN,1813.9212,101479.9212
+2025-11-30,Selected,Amen Thompson,Houston Rockets,PTS,UNDER,17.5,1.77,2060.8542397296,BASE,Base scenario always active,5,WIN,1562.79078648,103042.71198648
 2025-11-30,All Bets,Lauri Markkanen,Utah Jazz,PTS,UNDER,24.5,1.85,2034.0,BASE,Base scenario always active,18,WIN,1700.0000000000002,101700.0
 2025-11-30,All Bets,Jalen Johnson,Atlanta Hawks,PTS,UNDER,22.5,1.83,1993.32,BASE,Base scenario always active,41,LOSS,-2034.0,99666.0
-2025-11-30,All Bets,Donovan Mitchell,Cleveland Cavaliers,PTS,UNDER,28.5,1.91,2029.598424,BASE,Base scenario always active,18,WIN,1813.9211999999998,101479.9212
-2025-11-30,All Bets,Amen Thompson,Houston Rockets,PTS,UNDER,17.5,1.77,2060.8542397295996,BASE,Base scenario always active,5,WIN,1562.79078648,103042.71198647999
-2025-11-30,All Bets,Keyonte George,Utah Jazz,REB,OVER,3.5,1.56,2019.6371549350079,BASE,Base scenario always active,1,LOSS,-2060.8542397295996,100981.8577467504
-2025-11-30,All Bets,Jalen Johnson,Atlanta Hawks,REB,UNDER,8.5,2.1,1979.2444118363078,BASE,Base scenario always active,14,LOSS,-2019.6371549350079,98962.22059181539
-2025-11-30,All Bets,Zaccharie Risacher,Atlanta Hawks,PTS,OVER,11.5,1.85,0.0,BASE,Player DNP,0,VOID,0.0,98962.22059181539
-2025-11-30,All Bets,Alperen Sengun,Houston Rockets,REB,UNDER,9.5,1.69,2006.557984719649,BASE,Base scenario always active,4,WIN,1365.6786441670522,100327.89923598245
-2025-11-30,All Bets,Donovan Mitchell,Cleveland Cavaliers,REB,OVER,4.5,2.04,2048.294390801818,BASE,Base scenario always active,7,WIN,2086.8203041084353,102414.71954009088
-2025-11-30,All Bets,Keyonte George,Utah Jazz,AST,UNDER,6.5,1.65,2074.922217882241,BASE,Base scenario always active,2,WIN,1331.3913540211813,103746.11089411206
-2025-11-30,All Bets,Amen Thompson,Houston Rockets,REB,UNDER,6.5,2.16,2033.4237735245965,BASE,Base scenario always active,8,LOSS,-2074.922217882241,101671.18867622982
-2025-11-30,All Bets,Jalen Johnson,Atlanta Hawks,AST,UNDER,7.5,1.69,2061.485021599236,BASE,Base scenario always active,7,WIN,1403.0624037319715,103074.25107996179
+2025-11-30,All Bets,Donovan Mitchell,Cleveland Cavaliers,PTS,UNDER,28.5,1.91,2029.598424,BASE,Base scenario always active,18,WIN,1813.9212,101479.9212
+2025-11-30,All Bets,Amen Thompson,Houston Rockets,PTS,UNDER,17.5,1.77,2060.8542397296,BASE,Base scenario always active,5,WIN,1562.79078648,103042.71198648
+2025-11-30,All Bets,Keyonte George,Utah Jazz,REB,OVER,3.5,1.56,2019.637154935008,BASE,Base scenario always active,1,LOSS,-2060.8542397296,100981.8577467504
+2025-11-30,All Bets,Jalen Johnson,Atlanta Hawks,REB,UNDER,8.5,2.1,1979.244411836308,BASE,Base scenario always active,14,LOSS,-2019.637154935008,98962.2205918154
+2025-11-30,All Bets,Zaccharie Risacher,Atlanta Hawks,PTS,OVER,11.5,1.85,0.0,BASE,Player DNP,0,VOID,0.0,98962.2205918154
+2025-11-30,All Bets,Alperen Sengun,Houston Rockets,REB,UNDER,9.5,1.69,2006.557984719649,BASE,Base scenario always active,4,WIN,1365.6786441670522,100327.89923598243
+2025-11-30,All Bets,Donovan Mitchell,Cleveland Cavaliers,REB,OVER,4.5,2.04,2048.294390801818,BASE,Base scenario always active,7,WIN,2086.820304108436,102414.71954009088
+2025-11-30,All Bets,Keyonte George,Utah Jazz,AST,UNDER,6.5,1.65,2074.922217882241,BASE,Base scenario always active,2,WIN,1331.391354021181,103746.11089411206
+2025-11-30,All Bets,Amen Thompson,Houston Rockets,REB,UNDER,6.5,2.16,2033.4237735245963,BASE,Base scenario always active,8,LOSS,-2074.922217882241,101671.18867622982
+2025-11-30,All Bets,Jalen Johnson,Atlanta Hawks,AST,UNDER,7.5,1.69,2061.485021599236,BASE,Base scenario always active,7,WIN,1403.0624037319717,103074.2510799618
 2025-11-30,All Bets,Alperen Sengun,Houston Rockets,PTS,UNDER,20.5,1.91,2020.2553211672512,BASE,Base scenario always active,27,LOSS,-2061.485021599236,101012.76605836255
-2025-11-30,All Bets,Alperen Sengun,Houston Rockets,AST,UNDER,5.5,2.18,2067.933346746798,BASE,Base scenario always active,5,WIN,2383.901278977357,103396.66733733991
+2025-11-30,All Bets,Alperen Sengun,Houston Rockets,AST,UNDER,5.5,2.18,2067.933346746798,BASE,Base scenario always active,5,WIN,2383.901278977357,103396.66733733992
+2025-11-30,Selected,Lauri Markkanen,Utah Jazz,PTS,UNDER,24.5,1.85,2095.888761805003,BASE,Base scenario always active,18,WIN,1751.7261037701603,104794.43809025016
+2025-11-30,Selected,Onyeka Okongwu,Atlanta Hawks,PTS,UNDER,15.5,1.85,2131.518870755688,BASE,Base scenario always active,10,WIN,1781.5054475342529,106575.9435377844
+2025-11-30,Selected,Keyonte George,Utah Jazz,REB,OVER,3.5,1.56,2088.8884933405743,BASE,Base scenario always active,1,LOSS,-2131.518870755688,104444.42466702872
+2025-11-30,Selected,Jalen Johnson,Atlanta Hawks,REB,UNDER,8.5,2.1,2047.1107234737624,BASE,Base scenario always active,14,LOSS,-2088.8884933405743,102355.53617368812
+2025-11-30,Selected,Zaccharie Risacher,Atlanta Hawks,PTS,OVER,11.5,1.85,2081.9116057728165,BASE,Base scenario always active,12,WIN,1740.0441149526985,104095.58028864083
+2025-11-30,Selected,Evan Mobley,Cleveland Cavaliers,PTS,UNDER,19.5,1.98,2040.2733736573605,BASE,Base scenario always active,27,LOSS,-2081.9116057728165,102013.66868286802
+2025-11-30,Selected,Evan Mobley,Cleveland Cavaliers,REB,UNDER,9.5,2.12,1999.4679061842132,BASE,Base scenario always active,14,LOSS,-2040.2733736573605,99973.39530921068
+2025-11-30,Selected,Alperen Sengun,Houston Rockets,REB,UNDER,9.5,1.71,2027.860350452029,BASE,Base scenario always active,4,WIN,1419.6222133907916,101393.01752260144
+2025-11-30,Selected,Donovan Mitchell,Cleveland Cavaliers,REB,OVER,4.5,2.04,2070.0398457414312,BASE,Base scenario always active,7,WIN,2108.97476447011,103501.99228707157
+2025-11-30,Selected,Keyonte George,Utah Jazz,AST,UNDER,6.5,1.65,2096.95036373607,BASE,Base scenario always active,2,WIN,1345.5258997319302,104847.5181868035
+2025-11-30,Selected,Amen Thompson,Houston Rockets,REB,UNDER,6.5,2.16,2055.0113564613484,BASE,Base scenario always active,8,LOSS,-2096.95036373607,102750.56782306742
+2025-11-30,Selected,Jalen Johnson,Atlanta Hawks,AST,UNDER,7.5,1.68,2082.959510909223,BASE,Base scenario always active,7,WIN,1397.4077223937168,104147.97554546114
+2025-11-30,Selected,John Collins,Utah Jazz,REB,UNDER,6.5,1.65,0.0,BASE,Player DNP,0,VOID,0.0,104147.97554546114
+2025-11-30,Selected,Terance Mann,Atlanta Hawks,PTS,OVER,7.5,1.89,0.0,BASE,Player DNP,0,VOID,0.0,104147.97554546114
+2025-11-30,All Bets,Onyeka Okongwu,Atlanta Hawks,PTS,UNDER,15.5,1.85,2034.0,BASE,Base scenario always active,10,WIN,1700.0000000000002,101700.0
+2025-11-30,All Bets,Evan Mobley,Cleveland Cavaliers,PTS,UNDER,19.5,1.98,0.0,BASE,Player DNP,0,VOID,0.0,101700.0
+2025-11-30,All Bets,John Collins,Utah Jazz,AST,OVER,0.5,1.73,0.0,BASE,Player DNP,0,VOID,0.0,101700.0
+2025-11-30,All Bets,John Collins,Utah Jazz,REB,UNDER,6.5,1.65,0.0,BASE,Player DNP,0,VOID,0.0,101700.0
+2025-11-30,All Bets,Terance Mann,Atlanta Hawks,PTS,OVER,7.5,1.89,0.0,BASE,Player DNP,0,VOID,0.0,101700.0
+2025-11-30,All Bets,Onyeka Okongwu,Atlanta Hawks,REB,UNDER,6.5,2.06,1993.32,BASE,Base scenario always active,13,LOSS,-2034.0,99666.0
+2025-11-30,Selected,John Collins,Utah Jazz,AST,OVER,0.5,1.73,0.0,BASE,Player DNP,0,VOID,0.0,104147.97554546114
+2025-11-30,All Bets,Evan Mobley,Cleveland Cavaliers,REB,UNDER,9.5,2.12,1960.0,BASE,Base scenario always active,14,LOSS,-2000.0,98000.0

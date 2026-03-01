@@ -75,26 +75,55 @@ class CourtVisionBot:
 
         # Format Date to UTC
         try:
-            raw_date = news_item.get('date', '')
-            # Try parsing if it's a string, or use current time if missing
-            # Assuming raw_date is the string from Twitter API we saw earlier
-            # But let's just use current UTC time for the "Alert Time" to be safe and clear
             utc_now = datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')
         except:
             utc_now = "Unknown Time"
 
-        message = (
+        msg = (
             f"{status_emoji} **INJURY ALERT**\n\n"
             f"**Player:** {news_item.get('player')}\n"
             f"**Team:** {news_item.get('team')}\n"
             f"**Status:** {news_item.get('status')}\n"
             f"**Confidence:** {news_item.get('confidence')}\n"
-            f"**Time:** {utc_now}\n\n"
-            f"🔗 [View Tweet]({news_item.get('url')})"
+            f"**Time:** {utc_now}\n"
         )
+        
+        # Add Impact Analysis if available
+        impact_data = news_item.get('impact_analysis', [])
+        if impact_data:
+            msg += "\n⚡ *Impact Analysis:*\n"
+            for impact in impact_data:
+                p_name = impact['player']
+                
+                # Helper to format change: "15.0 -> 19.2 PTS (+4.2)"
+                def fmt_change(base, inj, diff, label):
+                    if diff > 0.5:
+                        return f"{base:.1f} -> {inj:.1f} {label} (+{diff:.1f})"
+                    return None
+
+                changes = []
+                c_pts = fmt_change(impact.get('pts_base', 0), impact.get('pts_inj', 0), impact['pts_diff'], "PTS")
+                c_reb = fmt_change(impact.get('reb_base', 0), impact.get('reb_inj', 0), impact['reb_diff'], "REB")
+                c_ast = fmt_change(impact.get('ast_base', 0), impact.get('ast_inj', 0), impact['ast_diff'], "AST")
+                
+                if c_pts: changes.append(c_pts)
+                if c_reb: changes.append(c_reb)
+                if c_ast: changes.append(c_ast)
+                
+                if changes:
+                    # Join with newlines for readability if multiple stats
+                    stats_str = ", ".join(changes)
+                    msg += f"📈 *{p_name}*: {stats_str}\n"
+                
+                # Add Betting Recommendations
+                bets = impact.get('bets', [])
+                for bet in bets:
+                    msg += f"   💰 *Bet:* {bet}\n"
+        
+        msg += f"\n🔗 [View Tweet]({news_item.get('url', '#')})"
 
         # Use Markdown parsing for links
-        return await self.send_message(message, parse_mode='Markdown')
+        return await self.send_message(msg, parse_mode='Markdown')
 
     async def send_message(self, text, parse_mode=None):
         """Send a generic message"""

@@ -291,7 +291,12 @@ if __name__ == '__main__':
     
     if len(game_logs) > 0:
         print(f"\nGame logs shape: {game_logs.shape}")
-        print(f"Sample:\n{game_logs[['PlayerName', 'Team', 'GameDate', 'Minutes', 'PTS', 'Status']].head()}")
+        # Safe print for Windows consoles
+        try:
+            print(f"Sample:\n{game_logs[['PlayerName', 'Team', 'GameDate', 'Minutes', 'PTS', 'Status']].head()}")
+        except UnicodeEncodeError:
+            print("Sample (names hidden due to encoding):")
+            print(game_logs[['Team', 'GameDate', 'Minutes', 'PTS', 'Status']].head())
         
         # Ingest to database
         games_count, odds_count = ingest_to_database(game_logs)

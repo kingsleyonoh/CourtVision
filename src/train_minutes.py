@@ -12,7 +12,7 @@ from sklearn.model_selection import TimeSeriesSplit
 from sklearn.metrics import accuracy_score, mean_absolute_error, roc_auc_score
 import joblib
 import os
-from features import build_training_features
+from src.features import build_training_features
 
 
 def prepare_minutes_data(features_df):

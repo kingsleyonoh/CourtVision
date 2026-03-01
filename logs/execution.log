@@ -109,3 +109,136 @@
 [2025-12-01 16:02:45] [INFO] Updating PlayerTeams table for news alerts...
 [2025-12-01 16:02:45] [INFO] PlayerTeams table updated
 [2025-12-01 16:03:17] [INFO] News pipeline completed: 1 items
+[2025-12-01 16:14:15] [INFO] ================================================================================
+[2025-12-01 16:14:15] [INFO] STARTING RETRAINING PIPELINE (Weekly Maintenance)
+[2025-12-01 16:14:15] [INFO] ================================================================================
+[2025-12-01 16:14:15] [INFO] Step 1/4: Ingesting NBA data (current + last season)...
+[2025-12-01 16:14:19] [INFO]   Fetched 26306 games from 2024-25 season
+[2025-12-01 16:14:20] [INFO]   Fetched 26401 games from 2023-24 season
+[2025-12-01 16:14:29] [INFO] Step 2/4: Training minutes prediction models...
+[2025-12-01 16:14:46] [INFO]   Minutes models trained and saved
+[2025-12-01 16:14:46] [INFO] Step 3/4: Training stats prediction model...
+[2025-12-01 16:14:48] [INFO]   Stats model trained and saved
+[2025-12-01 16:14:48] [INFO] Step 4/4: Logging training metrics...
+[2025-12-01 16:14:48] [ERROR] Retraining pipeline failed: Object of type DataFrame is not JSON serializable
+[2025-12-01 16:14:48] [ERROR] Traceback (most recent call last):
+  File "C:\Users\harri\OneDrive\Documents\SAAS DEV\CourtVision\main.py", line 176, in run_retrain_pipeline
+    f.write(json.dumps(metrics_summary, indent=2) + '\n')
+            ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python313\Lib\json\__init__.py", line 238, in dumps
+    **kw).encode(obj)
+          ~~~~~~^^^^^
+  File "C:\Python313\Lib\json\encoder.py", line 200, in encode
+    chunks = self.iterencode(o, _one_shot=True)
+  File "C:\Python313\Lib\json\encoder.py", line 261, in iterencode
+    return _iterencode(o, 0)
+  File "C:\Python313\Lib\json\encoder.py", line 180, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+                    f'is not JSON serializable')
+TypeError: Object of type DataFrame is not JSON serializable
+
+[2025-12-01 16:15:08] [INFO] ================================================================================
+[2025-12-01 16:15:08] [INFO] STARTING RETRAINING PIPELINE (Weekly Maintenance)
+[2025-12-01 16:15:08] [INFO] ================================================================================
+[2025-12-01 16:15:08] [INFO] Step 1/4: Ingesting NBA data (current + last season)...
+[2025-12-01 16:15:13] [INFO]   Fetched 0 games from 2024-25 season
+[2025-12-01 16:15:13] [INFO]   Fetched 26401 games from 2023-24 season
+[2025-12-01 16:15:13] [ERROR] Retraining pipeline failed: 'charmap' codec can't encode character '\u2713' in position 0: character maps to <undefined>
+[2025-12-01 16:16:46] [INFO] ================================================================================
+[2025-12-01 16:16:46] [INFO] STARTING RETRAINING PIPELINE (Weekly Maintenance)
+[2025-12-01 16:16:46] [INFO] ================================================================================
+[2025-12-01 16:16:46] [INFO] Step 1/4: Ingesting NBA data (current + last season)...
+[2025-12-01 16:16:51] [INFO]   Fetched 26306 games from 2024-25 season
+[2025-12-01 16:16:51] [INFO]   Fetched 26401 games from 2023-24 season
+[2025-12-01 16:17:00] [INFO] Step 2/4: Training minutes prediction models...
+[2025-12-01 16:17:15] [INFO]   Minutes models trained and saved
+[2025-12-01 16:17:15] [INFO] Step 3/4: Training stats prediction model...
+[2025-12-01 16:17:17] [INFO]   Stats model trained and saved
+[2025-12-01 16:17:17] [INFO] Step 4/4: Logging training metrics...
+[2025-12-01 16:17:17] [ERROR] Retraining pipeline failed: Object of type DataFrame is not JSON serializable
+[2025-12-01 16:17:17] [ERROR] Traceback (most recent call last):
+  File "C:\Users\harri\OneDrive\Documents\SAAS DEV\CourtVision\main.py", line 176, in run_retrain_pipeline
+    f.write(json.dumps(metrics_summary, indent=2) + '\n')
+            ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python313\Lib\json\__init__.py", line 238, in dumps
+    **kw).encode(obj)
+          ~~~~~~^^^^^
+  File "C:\Python313\Lib\json\encoder.py", line 200, in encode
+    chunks = self.iterencode(o, _one_shot=True)
+  File "C:\Python313\Lib\json\encoder.py", line 261, in iterencode
+    return _iterencode(o, 0)
+  File "C:\Python313\Lib\json\encoder.py", line 180, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+                    f'is not JSON serializable')
+TypeError: Object of type DataFrame is not JSON serializable
+
+[2025-12-01 16:32:17] [INFO] ================================================================================
+[2025-12-01 16:32:17] [INFO] STARTING NEWS PIPELINE
+[2025-12-01 16:32:17] [INFO] ================================================================================
+[2025-12-01 16:32:18] [INFO] Updating PlayerTeams table for news alerts...
+[2025-12-01 16:32:18] [INFO] PlayerTeams table updated
+[2025-12-01 16:32:50] [INFO] News pipeline completed: 1 items
+[2025-12-01 16:35:07] [INFO] ================================================================================
+[2025-12-01 16:35:07] [INFO] STARTING NEWS PIPELINE
+[2025-12-01 16:35:07] [INFO] ================================================================================
+[2025-12-01 16:35:08] [INFO] Updating PlayerTeams table for news alerts...
+[2025-12-01 16:35:08] [INFO] PlayerTeams table updated
+[2025-12-01 16:35:08] [ERROR] News pipeline failed: 'charmap' codec can't encode character '\U0001f4e1' in position 0: character maps to <undefined>
+[2025-12-01 16:38:03] [INFO] ================================================================================
+[2025-12-01 16:38:03] [INFO] STARTING NEWS PIPELINE
+[2025-12-01 16:38:03] [INFO] ================================================================================
+[2025-12-01 16:38:04] [INFO] Updating PlayerTeams table for news alerts...
+[2025-12-01 16:38:04] [INFO] PlayerTeams table updated
+[2025-12-01 16:38:40] [ERROR] News pipeline failed: 'charmap' codec can't encode character '\U0001f50d' in position 0: character maps to <undefined>
+[2025-12-01 16:40:53] [INFO] ================================================================================
+[2025-12-01 16:40:53] [INFO] STARTING NEWS PIPELINE
+[2025-12-01 16:40:53] [INFO] ================================================================================
+[2025-12-01 16:40:53] [INFO] Updating PlayerTeams table for news alerts...
+[2025-12-01 16:40:53] [INFO] PlayerTeams table updated
+[2025-12-01 16:41:24] [ERROR] News pipeline failed: 'charmap' codec can't encode character '\U0001f50d' in position 0: character maps to <undefined>
+[2025-12-01 16:42:24] [INFO] ================================================================================
+[2025-12-01 16:42:24] [INFO] STARTING NEWS PIPELINE
+[2025-12-01 16:42:24] [INFO] ================================================================================
+[2025-12-01 16:42:25] [INFO] Updating PlayerTeams table for news alerts...
+[2025-12-01 16:42:25] [INFO] PlayerTeams table updated
+[2025-12-01 16:42:58] [INFO] News pipeline completed: 1 items
+[2025-12-01 16:43:42] [INFO] ================================================================================
+[2025-12-01 16:43:42] [INFO] STARTING NEWS PIPELINE
+[2025-12-01 16:43:42] [INFO] ================================================================================
+[2025-12-01 16:43:42] [INFO] Updating PlayerTeams table for news alerts...
+[2025-12-01 16:43:42] [INFO] PlayerTeams table updated
+[2025-12-01 16:44:16] [INFO] News pipeline completed: 1 items
+[2025-12-01 16:48:06] [INFO] ================================================================================
+[2025-12-01 16:48:06] [INFO] STARTING NEWS PIPELINE
+[2025-12-01 16:48:06] [INFO] ================================================================================
+[2025-12-01 16:48:07] [INFO] Updating PlayerTeams table for news alerts...
+[2025-12-01 16:48:07] [INFO] PlayerTeams table updated
+[2025-12-01 16:48:38] [INFO] News pipeline completed: 1 items
+[2025-12-01 16:49:59] [INFO] ================================================================================
+[2025-12-01 16:49:59] [INFO] STARTING NEWS PIPELINE
+[2025-12-01 16:49:59] [INFO] ================================================================================
+[2025-12-01 16:50:00] [INFO] Updating PlayerTeams table for news alerts...
+[2025-12-01 16:50:00] [INFO] PlayerTeams table updated
+[2025-12-01 16:50:38] [INFO] News pipeline completed: 1 items
+[2025-12-02 10:40:19] [INFO] ================================================================================
+[2025-12-02 10:40:19] [INFO] STARTING PAPER TRADING PIPELINE
+[2025-12-02 10:40:19] [INFO] ================================================================================
+[2025-12-02 10:42:01] [ERROR] Paper trading pipeline failed: 'PaperTrader' object has no attribute 'LOG_FILE'
+[2025-12-02 10:42:01] [ERROR] Traceback (most recent call last):
+  File "C:\Users\harri\OneDrive\Documents\SAAS DEV\CourtVision\main.py", line 305, in run_paper_trade_pipeline
+    if os.path.exists(trader.LOG_FILE):
+                      ^^^^^^^^^^^^^^^
+AttributeError: 'PaperTrader' object has no attribute 'LOG_FILE'
+
+[2025-12-02 10:43:11] [INFO] ================================================================================
+[2025-12-02 10:43:11] [INFO] STARTING PAPER TRADING PIPELINE
+[2025-12-02 10:43:11] [INFO] ================================================================================
+[2025-12-02 10:43:14] [INFO] Paper trading pipeline completed
+[2025-12-02 10:43:14] [INFO]   Last 30 days P&L: 0.00
+[2025-12-02 10:43:14] [INFO]   Win Rate: 0.0%
+[2025-12-02 11:00:13] [INFO] ================================================================================
+[2025-12-02 11:00:13] [INFO] STARTING PAPER TRADING PIPELINE
+[2025-12-02 11:00:13] [INFO] ================================================================================
+[2025-12-02 11:00:17] [INFO] Paper trading pipeline completed
+[2025-12-02 11:00:17] [INFO]   Last 30 days P&L: 0.00
+[2025-12-02 11:00:17] [INFO]   Win Rate: 0.0%

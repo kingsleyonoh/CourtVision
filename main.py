@@ -295,15 +295,15 @@ class PipelineOrchestrator:
         
         try:
             # Import and run paper trader
-            from src.paper_trade import PaperTrader
+            from src.paper_trade import PaperTrader, LOG_FILE
             import pandas as pd
             
             trader = PaperTrader()
             trader.run()
             
             # Load the paper trading log and save recent results to database
-            if os.path.exists(trader.LOG_FILE):
-                log_df = pd.read_csv(trader.LOG_FILE)
+            if os.path.exists(LOG_FILE):
+                log_df = pd.read_csv(LOG_FILE)
                 
                 # Save to database (last 100 entries to avoid duplicates)
                 recent_results = log_df.tail(100)

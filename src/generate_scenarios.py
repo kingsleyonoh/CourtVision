@@ -8,9 +8,9 @@ import numpy as np
 import json
 import os
 from datetime import datetime
-from train_minutes import load_models as load_minutes_models, predict_minutes
-from train_stats import load_stats_model, predict_stats, create_prediction_features
-from features import load_player_positions, calculate_missing_usage, build_training_features
+from src.train_minutes import load_models as load_minutes_models, predict_minutes
+from src.train_stats import load_stats_model, predict_stats, create_prediction_features
+from src.features import load_player_positions, calculate_missing_usage, build_training_features
 
 
 class ScenarioEngine:
@@ -529,6 +529,127 @@ def export_limit_orders(bets_df, output_path='data/limit_orders.csv'):
 
 
 
+
+    def analyze_impact(self, player_name, team_abbr):
+        """
+        Analyze impact of a player being OUT.
+        Returns list of dicts: [{'player': 'Name', 'pts_diff': 4.2, ...}]
+        """
+        print(f"  [INFO] Analyzing impact if {player_name} is OUT for {team_abbr}...")
+        
+        # 1. Get Roster
+        roster = self.get_team_roster_features(team_abbr)
+        if not roster:
+            print(f"  [WARN] Could not fetch roster for {team_abbr}")
+            return []
+        
+        # 2. Check/Force Player Active
+        # We need to ensure the player exists in the roster to simulate the "Before" state.
+        player_found = False
+        for p in roster:
+            if p['name'] == player_name:
+                player_found = True
+                # Force them to be a significant part of the rotation for the BASE case
+                # This ensures we have a valid baseline to compare against.
+                if p.get('usg_avg', 0) < 0.15: 
+                    p['usg_avg'] = 0.20
+                break
+        
+        if not player_found:
+            print(f"  [WARN] Player {player_name} not found in {team_abbr} roster features.")
+            return []
+
+        # 3. Base Scenario (Player IN)
+        base_df = self.generate_base_scenario(roster)
+        if base_df.empty: return []
+        
+        # 4. Injury Scenario (Player OUT)
+        injury_df = self.generate_injury_scenario(roster, player_name)
+        if injury_df.empty: return []
+        
+        # 5. Calculate Deltas
+        # Merge on player name
+        merged = pd.merge(base_df, injury_df, on='player', suffixes=('_base', '_inj'))
+        
+        # 6. Fetch Odds for Betting Recommendations
+        try:
+            from src.ingest import fetch_odds_data, parse_odds_to_dataframe
+            
+            # Fetch points, rebounds, assists
+            odds_data = []
+            for market in ['player_points', 'player_rebounds', 'player_assists']:
+                raw = fetch_odds_data(market=market)
+                if raw:
+                    parsed = parse_odds_to_dataframe(raw)
+                    if not parsed.empty:
+                        odds_data.append(parsed)
+            
+            odds_df = pd.concat(odds_data, ignore_index=True) if odds_data else pd.DataFrame()
+            
+        except Exception as e:
+            print(f"  [WARN] Could not fetch odds: {e}")
+            odds_df = pd.DataFrame()
+
+        impacts = []
+        for _, row in merged.iterrows():
+            if row['player'] == player_name: continue
+            
+            diff_pts = row['pts_inj'] - row['pts_base']
+            diff_reb = row['reb_inj'] - row['reb_base']
+            diff_ast = row['ast_inj'] - row['ast_base']
+            
+            # Filter for significant impact (at least +0.5 in one cat)
+            if diff_pts > 0.5 or diff_reb > 0.5 or diff_ast > 0.5:
+                
+                # Find Bets
+                bets = []
+                if not odds_df.empty:
+                    # Check Points
+                    p_odds = odds_df[(odds_df['PlayerName'] == row['player']) & (odds_df['Market'] == 'player_points')]
+                    if not p_odds.empty:
+                        line = p_odds.iloc[0]['Line']
+                        proj = row['pts_inj']
+                        if proj > line + 1.5: # 1.5 pt edge
+                            bets.append(f"OVER {line} PTS (Proj: {proj:.1f})")
+                        elif proj < line - 1.5:
+                            bets.append(f"UNDER {line} PTS (Proj: {proj:.1f})")
+                            
+                    # Check Rebounds
+                    r_odds = odds_df[(odds_df['PlayerName'] == row['player']) & (odds_df['Market'] == 'player_rebounds')]
+                    if not r_odds.empty:
+                        line = r_odds.iloc[0]['Line']
+                        proj = row['reb_inj']
+                        if proj > line + 1.0:
+                            bets.append(f"OVER {line} REB (Proj: {proj:.1f})")
+                            
+                    # Check Assists
+                    a_odds = odds_df[(odds_df['PlayerName'] == row['player']) & (odds_df['Market'] == 'player_assists')]
+                    if not a_odds.empty:
+                        line = a_odds.iloc[0]['Line']
+                        proj = row['ast_inj']
+                        if proj > line + 1.0:
+                            bets.append(f"OVER {line} AST (Proj: {proj:.1f})")
+
+                impacts.append({
+                    'player': row['player'],
+                    'pts_base': row['pts_base'],
+                    'pts_inj': row['pts_inj'],
+                    'pts_diff': diff_pts,
+                    'reb_base': row['reb_base'],
+                    'reb_inj': row['reb_inj'],
+                    'reb_diff': diff_reb,
+                    'ast_base': row['ast_base'],
+                    'ast_inj': row['ast_inj'],
+                    'ast_diff': diff_ast,
+                    'total_impact': diff_pts + diff_reb + diff_ast,
+                    'bets': bets
+                })
+        
+        # Sort by total impact (descending)
+        impacts.sort(key=lambda x: x['total_impact'], reverse=True)
+        
+        # Return top 3
+        return impacts[:3]
 
 if __name__ == '__main__':
     from sqlalchemy import create_engine # Import here for get_team_roster_features

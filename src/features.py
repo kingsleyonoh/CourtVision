@@ -9,7 +9,7 @@ import json
 import os
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from setup import GamesLog
+from src.setup import GamesLog
 
 
 def load_player_positions(config_path='config/player_positions.json'):

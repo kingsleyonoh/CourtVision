@@ -12,7 +12,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.metrics import mean_absolute_error
 import joblib
 import os
-from features import build_training_features
+from src.features import build_training_features
 
 
 def prepare_stats_data(features_df, min_minutes=10):
