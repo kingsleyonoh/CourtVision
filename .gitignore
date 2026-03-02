@@ -1,4 +1,61 @@
-.env 
-/venv 
-**pyc
-**.db
+# Environment
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual environments
+venv/
+.venv/
+ENV/
+
+# Data (generated at runtime)
+data/
+*.db
+*.pkl
+*.csv
+
+# Logs
+logs/
+retrain_log.txt
+
+# Testing / Coverage
+.pytest_cache/
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Debug / scratch scripts
+debug_*.py
+reset_alerts.py
+validate_logic.py
+test_full_team_names.py
+test_import.py
+test_news_impact.py
+test_team_lookup.py
+
+# Internal docs (not for public)
+CONFIG_STATUS.md
+PRD_*.md
+retrain_log.txt
