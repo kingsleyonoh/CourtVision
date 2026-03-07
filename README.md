@@ -103,4 +103,6 @@ python main.py --predict --date 2025-12-01  # Run for a specific date
 pytest tests/ -v --cov=src
 ```
 
-<!-- THEATRE_LINK -->
+---
+
+[Read the full case study →](https://www.kingsleyonoh.com/projects/nba-scenario-engine)
