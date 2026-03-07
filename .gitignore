@@ -59,3 +59,11 @@ test_team_lookup.py
 CONFIG_STATUS.md
 PRD_*.md
 retrain_log.txt
+
+# AI Workflow System (proprietary — do not publish)
+.agent/workflows/
+
+# Internal project planning
+docs/progress.md
+docs/*PRD*.md
+docs/*prd*.md
