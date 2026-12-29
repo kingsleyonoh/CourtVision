@@ -11,7 +11,18 @@ from datetime import datetime, timedelta
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from setup import init_database, OddsLog
+try:
+    from src.setup import init_database, OddsLog
+    from src.security_utils import (
+        safe_http_get_json, sanitize_error,
+        validate_path_segment, clamp_limit
+    )
+except ImportError:
+    from setup import init_database, OddsLog
+    from security_utils import (
+        safe_http_get_json, sanitize_error,
+        validate_path_segment, clamp_limit
+    )
 import time
 
 load_dotenv()
@@ -36,17 +47,15 @@ def fetch_historical_events(sport='basketball_nba', date_str=None):
         print("ERROR: ODDS_API_KEY not found in .env")
         return []
     
-    url = f"{ODDS_API_BASE}/historical/sports/{sport}/events"
+    safe_sport = validate_path_segment(sport, label='sport')
+    url = f"{ODDS_API_BASE}/historical/sports/{safe_sport}/events"
     params = {
         'apiKey': ODDS_API_KEY,
         'date': date_str
     }
     
     try:
-        response = requests.get(url, params=params)
-        response.raise_for_status()
-        
-        data = response.json()
+        data, _ = safe_http_get_json(url, params=params)
         
         # Response is wrapped in 'data' field
         if isinstance(data, dict) and 'data' in data:
@@ -54,10 +63,10 @@ def fetch_historical_events(sport='basketball_nba', date_str=None):
         else:
             events = data if isinstance(data, list) else []
         
-        return events
+        return events if isinstance(events, list) else []
         
-    except requests.exceptions.RequestException as e:
-        print(f"    ✗ Error fetching events: {e}")
+    except (requests.exceptions.RequestException, ValueError) as e:
+        print(f"    ✗ Error fetching events: {sanitize_error(e)}")
         return []
 
 
@@ -75,7 +84,13 @@ def fetch_event_odds(sport, event_id, date_str, markets=['player_points']):
     Returns:
         dict: Odds data for the event
     """
-    url = f"{ODDS_API_BASE}/historical/sports/{sport}/events/{event_id}/odds"
+    if not ODDS_API_KEY:
+        print("ERROR: ODDS_API_KEY not found in .env")
+        return None
+    
+    safe_sport = validate_path_segment(sport, label='sport')
+    safe_event_id = validate_path_segment(str(event_id), label='event_id')
+    url = f"{ODDS_API_BASE}/historical/sports/{safe_sport}/events/{safe_event_id}/odds"
     
     # Join markets into comma-separated string
     markets_str = ','.join(markets)
@@ -89,16 +104,13 @@ def fetch_event_odds(sport, event_id, date_str, markets=['player_points']):
     }
     
     try:
-        response = requests.get(url, params=params)
-        response.raise_for_status()
-        
-        data = response.json()
+        data, _ = safe_http_get_json(url, params=params)
         
         # Return the wrapped data
         return data
         
-    except requests.exceptions.RequestException as e:
-        print(f"      ✗ Error: {e}")
+    except (requests.exceptions.RequestException, ValueError) as e:
+        print(f"      ✗ Error: {sanitize_error(e)}")
         return None
 
 
@@ -169,8 +181,8 @@ def store_odds_in_db(records, db_path='data/courtvision.db'):
     inserted = 0
     
     try:
-        for record in records:
-            odds_entry = OddsLog(
+        entries = [
+            OddsLog(
                 GameID=record['GameID'],
                 PlayerID=0,  # Map later if needed
                 PlayerName=record['PlayerName'],
@@ -180,17 +192,18 @@ def store_odds_in_db(records, db_path='data/courtvision.db'):
                 Bookmaker=record['Bookmaker'],
                 Timestamp=pd.to_datetime(record['Timestamp'])
             )
-            
-            session.add(odds_entry)
-            inserted += 1
-        
+            for record in records
+        ]
+        session.add_all(entries)
         session.commit()
+        inserted = len(entries)
         
     except Exception as e:
         session.rollback()
-        print(f"      Error inserting: {e}")
+        print(f"      Error inserting: {sanitize_error(e)}")
     finally:
         session.close()
+        engine.dispose()
     
     return inserted
 
@@ -238,9 +251,10 @@ def fetch_odds_for_date_range(start_date, end_date, sport='basketball_nba',
         print(f"  Found {len(events)} events")
         total_cost += 1  # Cost for fetching events
         
-        # Limit events if specified
-        if max_events_per_day:
-            events = events[:max_events_per_day]
+        # Limit events if specified (bounded)
+        if max_events_per_day is not None:
+            bounded_max = clamp_limit(max_events_per_day, minimum=1, maximum=50, default=15)
+            events = events[:bounded_max]
             print(f"  Processing first {len(events)} events")
         
         # Step 2: Fetch odds for each event

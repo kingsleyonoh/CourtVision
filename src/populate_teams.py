@@ -3,7 +3,7 @@ Populate PlayerTeams table from active_players.json and manual overrides.
 """
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 import sys
 import os
 
@@ -13,6 +13,7 @@ if __name__ == "__main__":
 
 from src.database_persistence import get_session
 from src.setup import PlayerTeams
+from src.security_utils import sanitize_error
 from src.team_mapping import get_team_abbr
 
 def populate_teams():
@@ -77,22 +78,37 @@ def populate_teams():
     }
     
     print(f"Applying {len(manual_updates)} manual team updates...")
-    
-    for player, team_abbr in manual_updates.items():
-        # Upsert
-        existing = session.query(PlayerTeams).filter_by(player_name=player).first()
-        if existing:
-            existing.team = team_abbr
-            existing.updated_at = datetime.utcnow()
-        else:
-            new_record = PlayerTeams(player_name=player, team=team_abbr)
-            session.add(new_record)
-        count += 1
-    
-    session.commit()
-    session.commit()
-    print(f"[OK] Updated {count} player teams in database.")
-    session.close()
+
+    now_utc = datetime.now(timezone.utc)
+    try:
+        # Batch-load existing entries instead of N+1 queries
+        existing_map = {
+            rec.player_name: rec
+            for rec in session.query(PlayerTeams)
+            .filter(PlayerTeams.player_name.in_(list(manual_updates.keys())))
+            .all()
+        }
+
+        new_records = []
+        for player, team_abbr in manual_updates.items():
+            existing = existing_map.get(player)
+            if existing is not None:
+                existing.team = team_abbr
+                existing.updated_at = now_utc
+            else:
+                new_records.append(PlayerTeams(player_name=player, team=team_abbr, updated_at=now_utc))
+            count += 1
+
+        if new_records:
+            session.add_all(new_records)
+        session.commit()
+        print(f"[OK] Updated {count} player teams in database.")
+    except Exception as e:
+        session.rollback()
+        print(f"[ERROR] Failed to update player teams: {sanitize_error(e)}")
+        raise
+    finally:
+        session.close()
 
 if __name__ == "__main__":
     populate_teams()

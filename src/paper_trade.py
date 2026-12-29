@@ -16,15 +16,25 @@ import glob
 from datetime import datetime
 import time
 from nba_api.stats.endpoints import boxscoretraditionalv3, scoreboardv2
+try:
+    from src.security_utils import sanitize_csv_dataframe, sanitize_error
+except ImportError:
+    from security_utils import sanitize_csv_dataframe, sanitize_error
 
 # Configuration
 INITIAL_BANKROLL = 100000.0  # Naira
 STAKE_PCT = 0.02             # 2% per bet
 MIN_STAKE = 1000.0           # Minimum stake floor
 LOG_FILE = 'data/paper_trading_log.csv'
+_MAX_CACHE_ENTRIES = 64
+
 
 class PaperTrader:
     def __init__(self):
+        self._scoreboard_cache = {}
+        self._boxscore_cache = {}
+        self._team_id_map = None
+        self._dirty_log = False
         self.load_log()
         
     def load_log(self):
@@ -38,7 +48,7 @@ class PaperTrader:
                     self.log_df['Portfolio'] = 'Selected'
                 
                 sel = self.log_df[self.log_df['Portfolio'] == 'Selected']
-                all_b = self.log_df[self.log_df['Portfolio'] == 'All']
+                all_b = self.log_df[self.log_df['Portfolio'].isin(['All', 'All Bets'])]
                 
                 self.bankroll_A = sel['Bankroll'].iloc[-1] if not sel.empty else INITIAL_BANKROLL
                 self.bankroll_B = all_b['Bankroll'].iloc[-1] if not all_b.empty else INITIAL_BANKROLL
@@ -112,13 +122,47 @@ class PaperTrader:
             # Fallback if game_time missing
             combined['Date'] = datetime.now().strftime('%Y-%m-%d')
             
-        combined['uid'] = combined['Date'] + combined['player'] + combined['market'] + combined['Portfolio']
+        combined['uid'] = (
+            combined['Date'].fillna('').astype(str)
+            + combined['player'].fillna('').astype(str)
+            + combined['market'].fillna('').astype(str)
+            + combined['Portfolio'].fillna('').astype(str)
+        )
         
         if not self.log_df.empty:
-            existing_uids = set(self.log_df['Date'] + self.log_df['Player'] + self.log_df['Market'] + self.log_df['Portfolio'])
+            existing_uids = set(
+                self.log_df['Date'].fillna('').astype(str)
+                + self.log_df['Player'].fillna('').astype(str)
+                + self.log_df['Market'].fillna('').astype(str)
+                + self.log_df['Portfolio'].fillna('').astype(str)
+            )
             combined = combined[~combined['uid'].isin(existing_uids)]
             
         return combined
+
+    def _get_boxscore_players(self, game_id):
+        """Fetch and cache BoxScoreTraditionalV3 player DataFrame per game_id (bounded)."""
+        if game_id in self._boxscore_cache:
+            return self._boxscore_cache[game_id]
+        box = boxscoretraditionalv3.BoxScoreTraditionalV3(game_id=game_id, timeout=30)
+        players = box.get_data_frames()[0].copy()
+        if 'playerName' not in players.columns and 'firstName' in players.columns:
+            players['playerName'] = players['firstName'] + ' ' + players['familyName']
+        if len(self._boxscore_cache) >= _MAX_CACHE_ENTRIES:
+            self._boxscore_cache.pop(next(iter(self._boxscore_cache)))
+        self._boxscore_cache[game_id] = players
+        return players
+
+    def _get_team_id_map(self):
+        """Cache static NBA team name/abbreviation -> id map once."""
+        if self._team_id_map is None:
+            from nba_api.stats.static import teams
+            mapping = {}
+            for t in teams.get_teams():
+                mapping[t['full_name']] = t['id']
+                mapping[t['abbreviation']] = t['id']
+            self._team_id_map = mapping
+        return self._team_id_map
 
     def verify_scenario(self, scenario, game_id, home_team, away_team):
         """
@@ -134,62 +178,42 @@ class PaperTrader:
             
         target_player = scenario.replace('_OUT', '')
         
-        # Fetch boxscore to see if player played
+        # Fetch cached boxscore to see if player played
         try:
-            box = boxscoretraditionalv3.BoxScoreTraditionalV3(game_id=game_id)
-            players = box.get_data_frames()[0]
-            
-            # Construct full name if playerName missing
-            if 'playerName' not in players.columns and 'firstName' in players.columns:
-                players['playerName'] = players['firstName'] + ' ' + players['familyName']
+            players = self._get_boxscore_players(game_id)
             
             # Find player
             player_stat = players[players['playerName'] == target_player]
             
             if len(player_stat) == 0:
-                # Player not in boxscore -> DNP -> Scenario Met!
                 return True, f"{target_player} DNP (Not in boxscore)"
                 
-            # Check minutes
             minutes = player_stat.iloc[0]['minutes']
             if minutes == '00:00' or minutes == '' or pd.isna(minutes):
-                 return True, f"{target_player} DNP (0 minutes)"
+                return True, f"{target_player} DNP (0 minutes)"
             
-            # Player played -> Scenario Failed
             return False, f"{target_player} played {minutes}"
             
         except Exception as e:
-            print(f"Error checking scenario {scenario}: {e}")
+            print(f"Error checking scenario {scenario}: {sanitize_error(e)}")
             return False, "Error verifying"
 
     def get_game_id(self, team_name, date_str):
-        """Find GameID for a team on a specific date"""
+        """Find GameID for a team on a specific date (cached per date)."""
         try:
-            # Convert date to MM/DD/YYYY for NBA API
-            dt = datetime.strptime(date_str, '%Y-%m-%d')
-            formatted_date = dt.strftime('%m/%d/%Y')
-            
-            board = scoreboardv2.ScoreboardV2(game_date=formatted_date)
-            games = board.get_data_frames()[0]
-            
-            # Look for team in Home or Away columns
-            # Note: Team names might differ (abbr vs full), need robust matching
-            # Simplified: Check if any part of team name matches
-            
-            # Get team ID from static map if possible, or fuzzy match
-            from nba_api.stats.static import teams
-            nba_teams = teams.get_teams()
-            
-            team_id = None
-            for t in nba_teams:
-                if t['full_name'] == team_name or t['abbreviation'] == team_name:
-                    team_id = t['id']
-                    break
-            
+            if date_str not in self._scoreboard_cache:
+                dt = datetime.strptime(date_str, '%Y-%m-%d')
+                formatted_date = dt.strftime('%m/%d/%Y')
+                board = scoreboardv2.ScoreboardV2(game_date=formatted_date, timeout=30)
+                if len(self._scoreboard_cache) >= _MAX_CACHE_ENTRIES:
+                    self._scoreboard_cache.pop(next(iter(self._scoreboard_cache)))
+                self._scoreboard_cache[date_str] = board.get_data_frames()[0]
+
+            games = self._scoreboard_cache[date_str]
+            team_id = self._get_team_id_map().get(team_name)
             if not team_id:
                 return None
                 
-            # Find game with this team
             game = games[(games['HOME_TEAM_ID'] == team_id) | (games['VISITOR_TEAM_ID'] == team_id)]
             
             if not game.empty:
@@ -197,24 +221,19 @@ class PaperTrader:
             return None
             
         except Exception as e:
-            print(f"Error finding game: {e}")
+            print(f"Error finding game: {sanitize_error(e)}")
             return None
 
     def get_player_stats(self, game_id, player_name):
-        """Fetch actual stats from boxscore"""
+        """Fetch actual stats from cached boxscore."""
+        players = None
         try:
-            box = boxscoretraditionalv3.BoxScoreTraditionalV3(game_id=game_id)
-            players = box.get_data_frames()[0]
+            players = self._get_boxscore_players(game_id)
             
-            # Construct full name if playerName missing
-            if 'playerName' not in players.columns and 'firstName' in players.columns:
-                players['playerName'] = players['firstName'] + ' ' + players['familyName']
-            
-            # Fuzzy match player name
             player = players[players['playerName'] == player_name]
-            if player.empty:
-                # Try partial match
-                player = players[players['playerName'].str.contains(player_name.split()[-1], na=False)]
+            if player.empty and player_name:
+                last_name = str(player_name).split()[-1]
+                player = players[players['playerName'].str.contains(last_name, na=False, regex=False)]
                 
             if not player.empty:
                 stats = player.iloc[0]
@@ -224,14 +243,10 @@ class PaperTrader:
                     'AST': stats['assists'],
                     'MIN': stats['minutes']
                 }
-            return None # DNP
+            return None  # DNP
             
         except Exception as e:
-            print(f"Error stats: {e}")
-            try:
-                print(f"Available columns: {players.columns.tolist()}")
-            except:
-                pass
+            print(f"Error stats: {sanitize_error(e)}")
             return None
 
     def process_bets(self):
@@ -283,14 +298,14 @@ class PaperTrader:
                 condition_met, reason = self.verify_scenario(scenario, game_id, None, None)
                 if not condition_met:
                     print(f"  ⚪ VOID: {player} ({scenario}) - {reason}")
-                    self.log_bet(row, 'VOID', 0, 0, reason, portfolio)
+                    self.log_bet(row, 'VOID', 0, 0, reason, portfolio, flush=False)
                     continue
                     
                 # 3. Get Actual Stats
                 stats = self.get_player_stats(game_id, player)
                 if not stats:
                     print(f"  ⚪ VOID: {player} DNP")
-                    self.log_bet(row, 'VOID', 0, 0, "Player DNP", portfolio)
+                    self.log_bet(row, 'VOID', 0, 0, "Player DNP", portfolio, flush=False)
                     continue
                     
                 actual = stats.get(market, 0)
@@ -316,11 +331,22 @@ class PaperTrader:
                     pnl = -stake
                 
                 print(f"  {result}: {player} {market} {actual} vs {line} ({scenario})")
-                self.log_bet(row, result, pnl, actual, reason, portfolio)
+                self.log_bet(row, result, pnl, actual, reason, portfolio, flush=False)
 
-    def log_bet(self, row, result, pnl, actual, condition_note, portfolio):
-        """Append bet result to log"""
-        # Update bankroll in memory
+        self.flush_log()
+
+    def flush_log(self):
+        """Persist trading log to disk once after batch processing."""
+        if not self._dirty_log:
+            return
+        parent_dir = os.path.dirname(LOG_FILE)
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
+        sanitize_csv_dataframe(self.log_df).to_csv(LOG_FILE, index=False)
+        self._dirty_log = False
+
+    def log_bet(self, row, result, pnl, actual, condition_note, portfolio, flush=True):
+        """Append bet result to log (set flush=False to batch CSV writes)."""
         if portfolio == 'Selected':
             self.bankroll_A += pnl
             current_br = self.bankroll_A
@@ -346,9 +372,14 @@ class PaperTrader:
             'Bankroll': current_br
         }
         
-        # Append to DataFrame and Save
-        self.log_df = pd.concat([self.log_df, pd.DataFrame([new_row])], ignore_index=True)
-        self.log_df.to_csv(LOG_FILE, index=False)
+        new_df = pd.DataFrame([new_row])
+        if self.log_df.empty:
+            self.log_df = new_df
+        else:
+            self.log_df = pd.concat([self.log_df, new_df], ignore_index=True)
+        self._dirty_log = True
+        if flush:
+            self.flush_log()
 
     def run(self):
         print("=== CourtVision Paper Trader ===")

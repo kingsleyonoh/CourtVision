@@ -68,7 +68,8 @@ def build_config(season='2023-24'):
         # Fetch bio stats for ALL players at once
         bio_stats = leaguedashplayerbiostats.LeagueDashPlayerBioStats(
             season=season,
-            per_mode_simple='PerGame'
+            per_mode_simple='PerGame',
+            timeout=30
         )
         df = bio_stats.get_data_frames()[0]
         
@@ -107,7 +108,7 @@ def build_config(season='2023-24'):
             stats[position] += 1
             
     # Save to file
-    with open(POSITIONS_FILE, 'w') as f:
+    with open(POSITIONS_FILE, 'w', encoding='utf-8') as f:
         json.dump(player_positions, f, indent=2)
         
     print(f"\n✓ Saved {len(player_positions)} players to {POSITIONS_FILE}")

@@ -26,8 +26,9 @@ from src.pipeline_config import create_default_config, PipelineConfig
 from src.database_persistence import (
     save_predictions_to_db, save_betting_sheet_to_db,
     save_paper_trade_results_to_db, save_news_to_db,
-    get_paper_trading_summary
+    get_paper_trading_summary, dispose_engines
 )
+from src.security_utils import sanitize_error, sanitize_csv_dataframe, close_http_session
 
 
 class PipelineOrchestrator:
@@ -39,15 +40,16 @@ class PipelineOrchestrator:
         self.start_time = datetime.now()
         
     def log(self, message: str, level: str = 'INFO'):
-        """Log a message to console and execution log"""
+        """Log a message to console and execution log with secret redaction."""
+        safe_message = sanitize_error(message)
         timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        log_entry = f"[{timestamp}] [{level}] {message}"
+        log_entry = f"[{timestamp}] [{level}] {safe_message}"
         
         print(log_entry)
         self.execution_log.append(log_entry)
         
-        # Also write to file
-        with open(self.config.execution_log, 'a') as f:
+        # Also write to file using UTF-8 to avoid Windows cp1252 crashes
+        with open(self.config.execution_log, 'a', encoding='utf-8') as f:
             f.write(log_entry + '\n')
     
     def check_skip(self, output_file: str, pipeline_name: str) -> bool:
@@ -172,7 +174,7 @@ class PipelineOrchestrator:
                 'stats': stats_metrics
             }
             
-            with open(self.config.training_log, 'a') as f:
+            with open(self.config.training_log, 'a', encoding='utf-8') as f:
                 f.write(json.dumps(metrics_summary, indent=2) + '\n')
             
             self.log("Retraining pipeline completed successfully", 'INFO')
@@ -259,10 +261,10 @@ class PipelineOrchestrator:
             all_bets_file = self.config.get_dated_filename('all_bets')
             
             if len(edges_df) > 0:
-                # Save top bets as final
+                # Save top bets as final (with CSV formula-injection neutralization)
                 final_bets = edges_df.head(20)
-                final_bets.to_csv(final_bets_file, index=False)
-                edges_df.to_csv(all_bets_file, index=False)
+                sanitize_csv_dataframe(final_bets).to_csv(final_bets_file, index=False)
+                sanitize_csv_dataframe(edges_df).to_csv(all_bets_file, index=False)
                 
                 self.log(f"  Generated {len(final_bets)} final bets, {len(edges_df)} total", 'INFO')
             
@@ -469,10 +471,14 @@ def main():
         print("\n\nPipeline interrupted by user")
         sys.exit(130)
     except Exception as e:
-        print(f"\nFatal error: {e}")
+        print(f"\nFatal error: {sanitize_error(e)}")
         import traceback
         traceback.print_exc()
         sys.exit(2)
+    finally:
+        # Graceful resource cleanup
+        dispose_engines()
+        close_http_session()
 
 
 if __name__ == '__main__':

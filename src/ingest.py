@@ -13,7 +13,18 @@ from datetime import datetime, timedelta
 from dotenv import load_dotenv
 import time
 from sqlalchemy.orm import Session
-from setup import init_database, GamesLog, OddsLog
+try:
+    from src.setup import init_database, GamesLog, OddsLog
+    from src.security_utils import (
+        safe_http_get_json, sanitize_error,
+        validate_path_segment, resolve_contained_path
+    )
+except ImportError:
+    from setup import init_database, GamesLog, OddsLog
+    from security_utils import (
+        safe_http_get_json, sanitize_error,
+        validate_path_segment, resolve_contained_path
+    )
 
 load_dotenv()
 
@@ -35,7 +46,10 @@ def fetch_nba_game_logs(season='2023-24', season_type=SeasonType.regular, cache=
     Returns:
         pd.DataFrame: Game logs with synthetic DNP rows
     """
-    cache_file = f"{CACHE_DIR}/{season}_{season_type}_gamelog.json"
+    safe_season = validate_path_segment(str(season), label='season')
+    safe_season_type = validate_path_segment(str(season_type).replace(' ', '_'), label='season_type')
+    cache_path = resolve_contained_path(CACHE_DIR, f"{safe_season}_{safe_season_type}_gamelog.json")
+    cache_file = str(cache_path)
     
     # Check cache
     if cache and os.path.exists(cache_file):
@@ -49,7 +63,8 @@ def fetch_nba_game_logs(season='2023-24', season_type=SeasonType.regular, cache=
         # Fetch player game logs
         gamelog = playergamelogs.PlayerGameLogs(
             season_nullable=season,
-            season_type_nullable=season_type
+            season_type_nullable=season_type,
+            timeout=30
         )
         
         df = gamelog.get_data_frames()[0]
@@ -118,9 +133,11 @@ def fetch_odds_data(sport='basketball_nba', market='player_points', date=None):
         print("Warning: ODDS_API_KEY not found in .env")
         return []
     
+    safe_sport = validate_path_segment(sport, label='sport')
+    
     # Use historical endpoint if date provided
     if date:
-        url = f"{ODDS_API_BASE}/historical/sports/{sport}/odds"
+        url = f"{ODDS_API_BASE}/historical/sports/{safe_sport}/odds"
         params = {
             'apiKey': ODDS_API_KEY,
             'regions': 'us',
@@ -129,7 +146,7 @@ def fetch_odds_data(sport='basketball_nba', market='player_points', date=None):
             'date': date
         }
     else:
-        url = f"{ODDS_API_BASE}/sports/{sport}/odds"
+        url = f"{ODDS_API_BASE}/sports/{safe_sport}/odds"
         params = {
             'apiKey': ODDS_API_KEY,
             'regions': 'us',
@@ -138,16 +155,13 @@ def fetch_odds_data(sport='basketball_nba', market='player_points', date=None):
         }
     
     try:
-        response = requests.get(url, params=params)
-        response.raise_for_status()
-        
-        data = response.json()
+        data, _ = safe_http_get_json(url, params=params)
         print(f"✓ Fetched odds for {market} ({len(data)} events)")
         
         return data
         
-    except requests.exceptions.RequestException as e:
-        print(f"Error fetching odds: {e}")
+    except (requests.exceptions.RequestException, ValueError) as e:
+        print(f"Error fetching odds: {sanitize_error(e)}")
         return []
 
 
@@ -217,11 +231,20 @@ def ingest_to_database(game_logs_df, odds_df=None, db_path='data/courtvision.db'
     odds_inserted = 0
     
     try:
-        # Insert game logs
+        # Batch-load existing (PlayerID, GameID) keys to eliminate N+1 SELECTs
+        existing_keys = set(
+            session.query(GamesLog.PlayerID, GamesLog.GameID).all()
+        )
+        
+        new_games = []
         for _, row in game_logs_df.iterrows():
-            game_log = GamesLog(
-                PlayerID=int(row['PlayerID']),
-                GameID=str(row['GameID']),
+            key = (int(row['PlayerID']), str(row['GameID']))
+            if key in existing_keys:
+                continue
+            existing_keys.add(key)  # Also deduplicate within incoming batch
+            new_games.append(GamesLog(
+                PlayerID=key[0],
+                GameID=key[1],
                 PlayerName=row['PlayerName'],
                 Team=row['Team'],
                 Opponent=row['Opponent'],
@@ -235,30 +258,24 @@ def ingest_to_database(game_logs_df, odds_df=None, db_path='data/courtvision.db'
                 Status=row['Status'],
                 Is_Home=bool(row['Is_Home']),
                 Rest_Days=int(row['Rest_Days'])
-            )
-            
-            # Check if already exists
-            existing = session.query(GamesLog).filter_by(
-                PlayerID=game_log.PlayerID,
-                GameID=game_log.GameID
-            ).first()
-            
-            if not existing:
-                session.add(game_log)
-                games_inserted += 1
+            ))
         
-        # Insert odds data
+        if new_games:
+            session.add_all(new_games)
+            games_inserted = len(new_games)
+        
+        # Insert odds data using O(1) name->ID lookup instead of O(N*M) DataFrame scan
         if odds_df is not None and len(odds_df) > 0:
-            for _, row in odds_df.iterrows():
-                # Note: We need PlayerID, but odds_df only has PlayerName
-                # We'll need to match names to IDs from game_logs
-                player_id = game_logs_df[
-                    game_logs_df['PlayerName'] == row['PlayerName']
-                ]['PlayerID'].iloc[0] if row['PlayerName'] in game_logs_df['PlayerName'].values else 0
-                
-                odds_log = OddsLog(
+            player_name_to_id = {}
+            if len(game_logs_df) > 0 and 'PlayerName' in game_logs_df.columns and 'PlayerID' in game_logs_df.columns:
+                player_name_to_id = dict(
+                    game_logs_df.drop_duplicates(subset=['PlayerName'], keep='first')[['PlayerName', 'PlayerID']].values
+                )
+            
+            new_odds = [
+                OddsLog(
                     GameID=str(row['GameID']),
-                    PlayerID=int(player_id),
+                    PlayerID=int(player_name_to_id.get(row['PlayerName'], 0)),
                     PlayerName=row['PlayerName'],
                     Market=row['Market'],
                     Line=float(row['Line']),
@@ -266,18 +283,21 @@ def ingest_to_database(game_logs_df, odds_df=None, db_path='data/courtvision.db'
                     Bookmaker=row['Bookmaker'],
                     Timestamp=row['Timestamp']
                 )
-                
-                session.add(odds_log)
-                odds_inserted += 1
+                for _, row in odds_df.iterrows()
+            ]
+            if new_odds:
+                session.add_all(new_odds)
+                odds_inserted = len(new_odds)
         
         session.commit()
         print(f"✓ Inserted {games_inserted} game logs and {odds_inserted} odds entries")
         
     except Exception as e:
         session.rollback()
-        print(f"Error inserting data: {e}")
+        print(f"Error inserting data: {sanitize_error(e)}")
     finally:
         session.close()
+        engine.dispose()
     
     return games_inserted, odds_inserted
 

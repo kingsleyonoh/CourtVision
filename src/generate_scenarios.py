@@ -11,6 +11,8 @@ from datetime import datetime
 from src.train_minutes import load_models as load_minutes_models, predict_minutes
 from src.train_stats import load_stats_model, predict_stats, create_prediction_features
 from src.features import load_player_positions, calculate_missing_usage, build_training_features
+from src.team_mapping import NBA_TEAMS
+from src.security_utils import sanitize_csv_dataframe, sanitize_error
 
 
 class ScenarioEngine:
@@ -26,9 +28,13 @@ class ScenarioEngine:
         self.stats_model = load_stats_model()
         self.positions_map = load_player_positions()
         
-        # Load features
+        # Load features and precompute parsed GameDate once
         print("Loading player features...")
         self.features_df = build_training_features(db_path)
+        if 'GameDate' in self.features_df.columns:
+            self.features_df['GameDate'] = pd.to_datetime(self.features_df['GameDate'])
+        self._latest_games_cache = {}
+        self._team_id_map = None
         
         print("✓ Models and features loaded")
     
@@ -246,7 +252,7 @@ class ScenarioEngine:
         
         print("Fetching today's schedule...")
         try:
-            board = scoreboard.ScoreBoard()
+            board = scoreboard.ScoreBoard(timeout=30)
             games = board.games.get_dict()
             
             schedule = []
@@ -262,8 +268,26 @@ class ScenarioEngine:
             return schedule
             
         except Exception as e:
-            print(f"Error fetching schedule: {e}")
+            print(f"Error fetching schedule: {sanitize_error(e)}")
             return []
+
+    def _get_team_id_map(self):
+        """Cache static NBA team abbreviation -> team_id lookup once."""
+        if self._team_id_map is None:
+            from nba_api.stats.static import teams as nba_teams
+            self._team_id_map = {t['abbreviation']: t['id'] for t in nba_teams.get_teams()}
+        return self._team_id_map
+
+    def _get_latest_games_before(self, today_str):
+        """Cache latest historical game per player before today_str (bounded)."""
+        if today_str not in self._latest_games_cache:
+            if len(self._latest_games_cache) >= 4:
+                self._latest_games_cache.clear()
+            past_games = self.features_df[self.features_df['GameDate'] < today_str]
+            self._latest_games_cache[today_str] = (
+                past_games.sort_values('GameDate').groupby('PlayerName').tail(1)
+            )
+        return self._latest_games_cache[today_str]
 
     def get_team_roster_features(self, team_abbr, game_id=None):
         """
@@ -280,15 +304,14 @@ class ScenarioEngine:
         active_players = None
         try:
             from nba_api.stats.endpoints import commonteamroster
-            from nba_api.stats.static import teams as nba_teams
+            team_id = self._get_team_id_map().get(team_abbr)
             
-            # Get team ID
-            all_teams = nba_teams.get_teams()
-            team_data = [t for t in all_teams if t['abbreviation'] == team_abbr]
-            
-            if team_data:
-                team_id = team_data[0]['id']
-                roster_data = commonteamroster.CommonTeamRoster(team_id=team_id, season='2024-25')
+            if team_id:
+                roster_data = commonteamroster.CommonTeamRoster(
+                    team_id=team_id,
+                    season='2024-25',
+                    timeout=30
+                )
                 roster_df = roster_data.get_data_frames()[0]
                 active_players = roster_df['PLAYER'].tolist()
                 print(f"  Found {len(active_players)} players on {team_abbr} 2024-25 roster")
@@ -296,44 +319,21 @@ class ScenarioEngine:
                 print(f"  Warning: Could not find team ID for {team_abbr}")
                 
         except Exception as e:
-            print(f"  Warning: Could not fetch roster for {team_abbr}: {e}")
+            print(f"  Warning: Could not fetch roster for {team_abbr}: {sanitize_error(e)}")
         
-        # Filter features for this team's most recent games (from historical data)
-        team_players = self.features_df[self.features_df['Team'] == team_abbr].copy()
+        # CRITICAL FIX: Only use games BEFORE today (no future data!)
+        today = datetime.now().strftime('%Y-%m-%d')
+        all_latest_games = self._get_latest_games_before(today)
+        latest_games = all_latest_games[all_latest_games['Team'] == team_abbr]
         
-        if len(team_players) == 0:
+        if latest_games.empty:
             print(f"  No historical data found for {team_abbr}")
             return []
-            
-        # CRITICAL FIX: Only use games BEFORE today (no future data!)
-        # This prevents using knowledge of future trades/games
-        from datetime import datetime
-        today = datetime.now().strftime('%Y-%m-%d')
-        
-        # Convert GameDate to comparable format
-        all_games = self.features_df.copy()
-        all_games['GameDate'] = pd.to_datetime(all_games['GameDate'])
-        
-        # Filter to only games before today
-        past_games = all_games[all_games['GameDate'] < today]
-        
-        # Get latest game for each player from PAST games only
-        # This ensures we get the player's MOST RECENT team assignment (before today)
-        all_latest_games = past_games.sort_values('GameDate').groupby('PlayerName').tail(1)
-        
-        # Now filter to only players whose LATEST team matches team_abbr
-        # This prevents De'Aaron Fox (currently SAC) from appearing in SAS roster
-        # even if he has future SAS data from games that haven't happened yet
-        latest_games = all_latest_games[all_latest_games['Team'] == team_abbr].copy()
         
         # If we have 2024-25 roster, filter to ONLY those players who are ALSO on current roster
-        # This ensures we predict for current roster, not historical ghosts
         if active_players:
             latest_games = latest_games[latest_games['PlayerName'].isin(active_players)]
             print(f"  Matched {len(latest_games)} players with historical data on {team_abbr} (before {today})")
-        
-        # No Minutes_Avg filter - let the model decide who will play
-        # The model's minutes prediction will naturally filter out bench/inactive players
         
         roster = []
         for _, row in latest_games.iterrows():
@@ -358,6 +358,18 @@ class ScenarioEngine:
             print("No games found for today.")
             return
         
+        # Load news triggers ONCE outside the game loop
+        news_triggers = set()
+        if os.path.exists('data/injury_news.json'):
+            try:
+                with open('data/injury_news.json', 'r', encoding='utf-8') as f:
+                    news = json.load(f)
+                    for item in news:
+                        if item.get('status') in ['OUT', 'DOUBTFUL'] and item.get('player'):
+                            news_triggers.add(item['player'])
+            except Exception as e:
+                print(f"⚠️ Error loading news: {sanitize_error(e)}")
+        
         all_predictions = []
         
         for game in schedule:
@@ -370,23 +382,16 @@ class ScenarioEngine:
             home_roster = self.get_team_roster_features(home, game_id=game_id)
             away_roster = self.get_team_roster_features(away, game_id=game_id)
             
-            # Update context (Is_Home, Opponent_Pace)
-            # Note: Opponent_Pace ideally comes from the opponent's recent stats. 
-            # For now, we'll use the player's last stored Opponent_Pace as a proxy or default to 100.
-            # A better way would be to fetch team stats.
-            
             game_time = game.get('game_time', '')
 
             for p in home_roster:
                 p['is_home'] = 1
                 p['game_time'] = game_time
-                # p['opponent_pace'] = ... (Need team stats for this)
             
             for p in away_roster:
                 p['is_home'] = 0
                 p['game_time'] = game_time
             
-            # Generate scenarios
             # 1. Base Scenario (Current Roster)
             home_preds = self.generate_base_scenario(home_roster)
             away_preds = self.generate_base_scenario(away_roster)
@@ -401,36 +406,9 @@ class ScenarioEngine:
                 away_preds['Opponent'] = home
                 all_predictions.append(away_preds)
 
-            # 2. Injury Scenarios (What if Top Players are OUT?)
-            # CRITICAL: Only generate scenarios for players who are ACTUALLY ACTIVE
-            # Load today's active players from TheOddsAPI
-            active_players_set = self.load_active_players()
-            
-            # Load News Triggers
-            news_triggers = []
-            if os.path.exists('data/injury_news.json'):
-                try:
-                    with open('data/injury_news.json', 'r') as f:
-                        news = json.load(f)
-                        for item in news:
-                            if item.get('status') in ['OUT', 'DOUBTFUL']:
-                                news_triggers.append(item['player'])
-                except Exception as e:
-                    print(f"⚠️ Error loading news: {e}")
-
-            # Identify players for injury scenarios
-            # CRITICAL UPDATE: Only generate scenarios if there is ACTUAL NEWS
-            # We no longer speculate on "What if Star X is out?" unless news confirms it.
-            
-            home_top_usage = []
-            for p in home_roster:
-                if p['name'] in news_triggers:
-                    home_top_usage.append(p)
-
-            away_top_usage = []
-            for p in away_roster:
-                if p['name'] in news_triggers:
-                    away_top_usage.append(p)
+            # 2. Injury Scenarios (only when actual news confirms OUT/DOUBTFUL)
+            home_top_usage = [p for p in home_roster if p['name'] in news_triggers]
+            away_top_usage = [p for p in away_roster if p['name'] in news_triggers]
             
             for star in home_top_usage:
                 star_name = star['name']
@@ -460,25 +438,9 @@ class ScenarioEngine:
                 (final_df['scenario'] != 'BASE')
             ].sort_values('play_probability', ascending=False)
             
-            # Map team names
-            TEAM_MAPPING = {
-                'ATL': 'Atlanta Hawks', 'BOS': 'Boston Celtics', 'BKN': 'Brooklyn Nets', 'CHA': 'Charlotte Hornets',
-                'CHI': 'Chicago Bulls', 'CLE': 'Cleveland Cavaliers', 'DAL': 'Dallas Mavericks', 'DEN': 'Denver Nuggets',
-                'DET': 'Detroit Pistons', 'GSW': 'Golden State Warriors', 'HOU': 'Houston Rockets', 'IND': 'Indiana Pacers',
-                'LAC': 'Los Angeles Clippers', 'LAL': 'Los Angeles Lakers', 'MEM': 'Memphis Grizzlies', 'MIA': 'Miami Heat',
-                'MIL': 'Milwaukee Bucks', 'MIN': 'Minnesota Timberwolves', 'NOP': 'New Orleans Pelicans', 'NYK': 'New York Knicks',
-                'OKC': 'Oklahoma City Thunder', 'ORL': 'Orlando Magic', 'PHI': 'Philadelphia 76ers', 'PHX': 'Phoenix Suns',
-                'POR': 'Portland Trail Blazers', 'SAC': 'Sacramento Kings', 'SAS': 'San Antonio Spurs', 'TOR': 'Toronto Raptors',
-                'UTA': 'Utah Jazz', 'WAS': 'Washington Wizards'
-            }
-            
-            # Add context columns
-            final_df['Team_Full'] = final_df['Team'].map(TEAM_MAPPING).fillna(final_df['Team'])
-            final_df['Opponent_Full'] = final_df['Opponent'].map(TEAM_MAPPING).fillna(final_df['Opponent'])
-            
-            # Format Game Time (UTC to ET)
-            # Assuming game_time is in the dataframe. Wait, I need to propagate game_time from the schedule loop to the preds.
-            # I'll do that by adding it to the roster dicts in the loop above.
+            # Add context columns using shared NBA_TEAMS mapping
+            final_df['Team_Full'] = final_df['Team'].map(NBA_TEAMS).fillna(final_df['Team'])
+            final_df['Opponent_Full'] = final_df['Opponent'].map(NBA_TEAMS).fillna(final_df['Opponent'])
             
             # Create readable Matchup
             final_df['Matchup'] = final_df['Team_Full'] + ' vs ' + final_df['Opponent_Full']
@@ -497,12 +459,12 @@ class ScenarioEngine:
             
             # Check if game_time exists, if not fill with 'TBD'
             if 'game_time' not in final_df.columns:
-                 final_df['game_time'] = 'TBD'
+                final_df['game_time'] = 'TBD'
 
             # Convert time if possible
             try:
                 final_df['Time (ET)'] = pd.to_datetime(final_df['game_time']).dt.tz_convert('US/Eastern').dt.strftime('%I:%M %p')
-            except:
+            except Exception:
                 final_df['Time (ET)'] = final_df['game_time']
 
             output_df = final_df.rename(columns=display_cols)
@@ -511,24 +473,15 @@ class ScenarioEngine:
             print("\n=== CourtVision Cheat Sheet (Top 20) ===")
             print(output_df[cols_order].head(20).to_string(index=False))
             
-            # Save to CSV
+            # Save to CSV (neutralize CSV formula injection)
             date_str = datetime.now().strftime('%Y-%m-%d')
             filename = f"data/predictions_{date_str}.csv"
-            final_df.to_csv(filename, index=False)
+            os.makedirs('data', exist_ok=True)
+            sanitize_csv_dataframe(final_df).to_csv(filename, index=False)
             print(f"\n✓ Saved predictions to {filename}")
             
         else:
             print("No predictions generated.")
-
-
-def export_limit_orders(bets_df, output_path='data/limit_orders.csv'):
-    """Export limit orders to CSV"""
-    bets_df.to_csv(output_path, index=False)
-    print(f"✓ Exported {len(bets_df)} limit orders to {output_path}")
-
-
-
-
 
     def analyze_impact(self, player_name, team_abbr):
         """
@@ -544,14 +497,11 @@ def export_limit_orders(bets_df, output_path='data/limit_orders.csv'):
             return []
         
         # 2. Check/Force Player Active
-        # We need to ensure the player exists in the roster to simulate the "Before" state.
         player_found = False
         for p in roster:
             if p['name'] == player_name:
                 player_found = True
-                # Force them to be a significant part of the rotation for the BASE case
-                # This ensures we have a valid baseline to compare against.
-                if p.get('usg_avg', 0) < 0.15: 
+                if p.get('usg_avg', 0) < 0.15:
                     p['usg_avg'] = 0.20
                 break
         
@@ -561,21 +511,22 @@ def export_limit_orders(bets_df, output_path='data/limit_orders.csv'):
 
         # 3. Base Scenario (Player IN)
         base_df = self.generate_base_scenario(roster)
-        if base_df.empty: return []
+        if base_df.empty:
+            return []
         
         # 4. Injury Scenario (Player OUT)
         injury_df = self.generate_injury_scenario(roster, player_name)
-        if injury_df.empty: return []
+        if injury_df.empty:
+            return []
         
         # 5. Calculate Deltas
-        # Merge on player name
         merged = pd.merge(base_df, injury_df, on='player', suffixes=('_base', '_inj'))
         
-        # 6. Fetch Odds for Betting Recommendations
+        # 6. Fetch Odds and pre-index by (PlayerName, Market) for O(1) lookup
+        odds_index = {}
         try:
             from src.ingest import fetch_odds_data, parse_odds_to_dataframe
             
-            # Fetch points, rebounds, assists
             odds_data = []
             for market in ['player_points', 'player_rebounds', 'player_assists']:
                 raw = fetch_odds_data(market=market)
@@ -584,51 +535,41 @@ def export_limit_orders(bets_df, output_path='data/limit_orders.csv'):
                     if not parsed.empty:
                         odds_data.append(parsed)
             
-            odds_df = pd.concat(odds_data, ignore_index=True) if odds_data else pd.DataFrame()
+            if odds_data:
+                odds_df = pd.concat(odds_data, ignore_index=True)
+                for row_o in odds_df.itertuples(index=False):
+                    key = (row_o.PlayerName, row_o.Market)
+                    if key not in odds_index:
+                        odds_index[key] = row_o.Line
             
         except Exception as e:
-            print(f"  [WARN] Could not fetch odds: {e}")
-            odds_df = pd.DataFrame()
+            print(f"  [WARN] Could not fetch odds: {sanitize_error(e)}")
 
         impacts = []
         for _, row in merged.iterrows():
-            if row['player'] == player_name: continue
+            if row['player'] == player_name:
+                continue
             
             diff_pts = row['pts_inj'] - row['pts_base']
             diff_reb = row['reb_inj'] - row['reb_base']
             diff_ast = row['ast_inj'] - row['ast_base']
             
-            # Filter for significant impact (at least +0.5 in one cat)
             if diff_pts > 0.5 or diff_reb > 0.5 or diff_ast > 0.5:
-                
-                # Find Bets
                 bets = []
-                if not odds_df.empty:
-                    # Check Points
-                    p_odds = odds_df[(odds_df['PlayerName'] == row['player']) & (odds_df['Market'] == 'player_points')]
-                    if not p_odds.empty:
-                        line = p_odds.iloc[0]['Line']
+                if odds_index:
+                    p_line = odds_index.get((row['player'], 'player_points'))
+                    if p_line is not None:
                         proj = row['pts_inj']
-                        if proj > line + 1.5: # 1.5 pt edge
-                            bets.append(f"OVER {line} PTS (Proj: {proj:.1f})")
-                        elif proj < line - 1.5:
-                            bets.append(f"UNDER {line} PTS (Proj: {proj:.1f})")
-                            
-                    # Check Rebounds
-                    r_odds = odds_df[(odds_df['PlayerName'] == row['player']) & (odds_df['Market'] == 'player_rebounds')]
-                    if not r_odds.empty:
-                        line = r_odds.iloc[0]['Line']
-                        proj = row['reb_inj']
-                        if proj > line + 1.0:
-                            bets.append(f"OVER {line} REB (Proj: {proj:.1f})")
-                            
-                    # Check Assists
-                    a_odds = odds_df[(odds_df['PlayerName'] == row['player']) & (odds_df['Market'] == 'player_assists')]
-                    if not a_odds.empty:
-                        line = a_odds.iloc[0]['Line']
-                        proj = row['ast_inj']
-                        if proj > line + 1.0:
-                            bets.append(f"OVER {line} AST (Proj: {proj:.1f})")
+                        if proj > p_line + 1.5:
+                            bets.append(f"OVER {p_line} PTS (Proj: {proj:.1f})")
+                        elif proj < p_line - 1.5:
+                            bets.append(f"UNDER {p_line} PTS (Proj: {proj:.1f})")
+                    r_line = odds_index.get((row['player'], 'player_rebounds'))
+                    if r_line is not None and row['reb_inj'] > r_line + 1.0:
+                        bets.append(f"OVER {r_line} REB (Proj: {row['reb_inj']:.1f})")
+                    a_line = odds_index.get((row['player'], 'player_assists'))
+                    if a_line is not None and row['ast_inj'] > a_line + 1.0:
+                        bets.append(f"OVER {a_line} AST (Proj: {row['ast_inj']:.1f})")
 
                 impacts.append({
                     'player': row['player'],
@@ -645,11 +586,14 @@ def export_limit_orders(bets_df, output_path='data/limit_orders.csv'):
                     'bets': bets
                 })
         
-        # Sort by total impact (descending)
         impacts.sort(key=lambda x: x['total_impact'], reverse=True)
-        
-        # Return top 3
         return impacts[:3]
+
+
+def export_limit_orders(bets_df, output_path='data/limit_orders.csv'):
+    """Export limit orders to CSV (with formula-injection neutralization)."""
+    sanitize_csv_dataframe(bets_df).to_csv(output_path, index=False)
+    print(f"✓ Exported {len(bets_df)} limit orders to {output_path}")
 
 if __name__ == '__main__':
     from sqlalchemy import create_engine # Import here for get_team_roster_features

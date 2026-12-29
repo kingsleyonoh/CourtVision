@@ -3,13 +3,34 @@ Database setup module for CourtVision.
 Initializes SQLite database with SQLAlchemy ORM.
 """
 
-from sqlalchemy import create_engine, Column, Integer, String, Float, Boolean, DateTime, JSON, Index
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker
-from datetime import datetime
+from sqlalchemy import create_engine, event, Column, Integer, String, Float, Boolean, DateTime, JSON, Index
+from sqlalchemy.orm import declarative_base, sessionmaker
+from datetime import datetime, timezone
 import os
 
 Base = declarative_base()
+
+
+def _utc_now():
+    """Return timezone-aware UTC timestamp."""
+    return datetime.now(timezone.utc)
+
+
+def configure_sqlite_engine(engine):
+    """Apply safe SQLite PRAGMAs (busy timeout and WAL mode for file DBs)."""
+    @event.listens_for(engine, 'connect')
+    def _set_sqlite_pragma(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute('PRAGMA busy_timeout=30000')
+            cursor.execute('PRAGMA foreign_keys=ON')
+            cursor.execute('PRAGMA journal_mode=WAL')
+        except Exception:
+            # In-memory or read-only SQLite DBs may reject journal_mode=WAL
+            pass
+        finally:
+            cursor.close()
+    return engine
 
 class GamesLog(Base):
     """Player game logs with composite primary key"""
@@ -64,7 +85,7 @@ class ScenarioCache(Base):
     GameDate = Column(DateTime, nullable=False)
     Trigger = Column(String, nullable=False)  # e.g., "Embiid OUT"
     Scenario_Data = Column(JSON, nullable=False)  # {affected_players, missing_usage_*, timestamp}
-    Created_At = Column(DateTime, default=datetime.utcnow)
+    Created_At = Column(DateTime, default=_utc_now)
     
     __table_args__ = (
         Index('idx_scenario_date', 'GameDate'),
@@ -109,7 +130,7 @@ class PredictionsLog(Base):
     predicted_reb = Column(Float, nullable=False)
     predicted_ast = Column(Float, nullable=False)
     play_probability = Column(Float, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=_utc_now)
     
     __table_args__ = (
         Index('idx_prediction_date', 'prediction_date'),
@@ -133,7 +154,7 @@ class BettingSheetLog(Base):
     confidence = Column(Float, nullable=True)
     scenario = Column(String, nullable=True)
     portfolio = Column(String, nullable=False)  # 'Selected' or 'All'
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=_utc_now)
     
     __table_args__ = (
         Index('idx_bet_date', 'bet_date'),
@@ -161,7 +182,7 @@ class PaperTradingResults(Base):
     portfolio = Column(String, nullable=False)  # 'Selected' or 'All'
     scenario_condition_met = Column(Boolean, nullable=True)
     scenario_condition_note = Column(String, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=_utc_now)
     
     __table_args__ = (
         Index('idx_settlement_date', 'settlement_date'),
@@ -181,7 +202,7 @@ class NewsLog(Base):
     confidence = Column(String, nullable=False)  # HIGH, LOW
     raw_text = Column(String, nullable=True)
     source = Column(String, nullable=True)  # Tweet author or source
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=_utc_now)
     
     __table_args__ = (
         Index('idx_news_fetch_date', 'fetch_date'),
@@ -195,7 +216,7 @@ class SentAlerts(Base):
     
     id = Column(Integer, primary_key=True, autoincrement=True)
     tweet_id = Column(String, unique=True, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=_utc_now)
     
     __table_args__ = (
         Index('idx_sent_tweet_id', 'tweet_id'),
@@ -208,7 +229,7 @@ class PlayerTeams(Base):
     
     player_name = Column(String, primary_key=True)
     team = Column(String, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=_utc_now)
 
 
 
@@ -223,10 +244,14 @@ def init_database(db_path='data/courtvision.db'):
         engine, Session: SQLAlchemy engine and session maker
     """
     # Create data directory if it doesn't exist
-    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    parent_dir = os.path.dirname(db_path)
+    if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
     
-    # Create engine
-    engine = create_engine(f'sqlite:///{db_path}', echo=False)
+    # Create engine with busy timeout for concurrent access
+    engine = configure_sqlite_engine(
+        create_engine(f'sqlite:///{db_path}', echo=False, connect_args={'timeout': 30})
+    )
     
     # Create all tables
     Base.metadata.create_all(engine)

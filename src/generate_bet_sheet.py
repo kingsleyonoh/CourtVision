@@ -8,6 +8,16 @@ import requests
 import pandas as pd
 from datetime import datetime
 from dotenv import load_dotenv
+try:
+    from src.security_utils import (
+        safe_http_get_json, sanitize_error,
+        validate_path_segment, sanitize_csv_dataframe, clamp_limit
+    )
+except ImportError:
+    from security_utils import (
+        safe_http_get_json, sanitize_error,
+        validate_path_segment, sanitize_csv_dataframe, clamp_limit
+    )
 
 load_dotenv()
 
@@ -22,10 +32,21 @@ def fetch_player_props():
     """
     print("\n=== Fetching Bookmaker Odds ===\n")
     
+    if not ODDS_API_KEY:
+        print("ERROR: ODDS_API_KEY not found in .env")
+        return {}
+    
     # Step 1: Get today's games
     games_url = f"{ODDS_API_BASE}/sports/basketball_nba/events"
-    games_response = requests.get(games_url, params={'apiKey': ODDS_API_KEY})
-    games = games_response.json()
+    try:
+        games, _ = safe_http_get_json(games_url, params={'apiKey': ODDS_API_KEY})
+    except (requests.exceptions.RequestException, ValueError) as e:
+        print(f"✗ Error fetching games: {sanitize_error(e)}")
+        return {}
+    
+    if not isinstance(games, list):
+        print("✗ Unexpected games response format")
+        return {}
     
     print(f"✓ Found {len(games)} games")
     
@@ -39,21 +60,20 @@ def fetch_player_props():
         
         print(f"  Fetching props: {away} @ {home}")
         
-        props_url = f"{ODDS_API_BASE}/sports/basketball_nba/events/{event_id}/odds"
-        props_params = {
-            'apiKey': ODDS_API_KEY,
-            'regions': 'us',
-            'markets': 'player_points,player_rebounds,player_assists',
-            'oddsFormat': 'decimal'
-        }
-        
         try:
-            props_response = requests.get(props_url, params=props_params)
-            props_response.raise_for_status()
-            props_data = props_response.json()
+            safe_event_id = validate_path_segment(str(event_id), label='event_id')
+            props_url = f"{ODDS_API_BASE}/sports/basketball_nba/events/{safe_event_id}/odds"
+            props_params = {
+                'apiKey': ODDS_API_KEY,
+                'regions': 'us',
+                'markets': 'player_points,player_rebounds,player_assists',
+                'oddsFormat': 'decimal'
+            }
+            
+            props_data, _ = safe_http_get_json(props_url, params=props_params)
             
             # Parse bookmaker data
-            if 'bookmakers' in props_data and len(props_data['bookmakers']) > 0:
+            if isinstance(props_data, dict) and 'bookmakers' in props_data and len(props_data['bookmakers']) > 0:
                 bookmaker = props_data['bookmakers'][0]  # Use first bookmaker (usually DraftKings)
                 
                 for market in bookmaker.get('markets', []):
@@ -64,7 +84,7 @@ def fetch_player_props():
                         line = outcome.get('point')
                         odds = outcome.get('price')
                         
-                        if player and line and odds:
+                        if player and line is not None and odds is not None:
                             if player not in all_props:
                                 all_props[player] = {}
                             
@@ -75,8 +95,8 @@ def fetch_player_props():
                                 'bookmaker': bookmaker['title']
                             }
         
-        except Exception as e:
-            print(f"    ✗ Error: {e}")
+        except (requests.exceptions.RequestException, ValueError) as e:
+            print(f"    ✗ Error: {sanitize_error(e)}")
     
     print(f"\n✓ Fetched props for {len(all_props)} players")
     return all_props
@@ -231,6 +251,9 @@ def select_best_bets(edges_df, max_bets=5):
         print("No edges found!")
         return pd.DataFrame()
     
+    bounded_max_bets = clamp_limit(max_bets, minimum=1, maximum=100, default=5)
+    edges_df = edges_df.copy()
+    
     # Add matchup identifier
     edges_df['matchup'] = edges_df['team'] + ' vs ' + edges_df['opponent']
     
@@ -250,7 +273,7 @@ def select_best_bets(edges_df, max_bets=5):
     used_matchups = set()
     
     for _, row in edges_df.iterrows():
-        if len(selected) >= max_bets:
+        if len(selected) >= bounded_max_bets:
             break
         
         matchup = row['matchup']
@@ -337,11 +360,11 @@ if __name__ == '__main__':
     
     # Step 6: Save
     if len(best_bets) > 0:
-        best_bets.to_csv(output_path, index=False)
+        sanitize_csv_dataframe(best_bets).to_csv(output_path, index=False)
         print(f"✓ Saved betting sheet to {output_path}")
         
     # Step 7: Save ALL valid bets for Paper Trading (Portfolio B)
     if len(edges_df) > 0:
         all_bets_path = output_path.replace('final_bets', 'all_bets')
-        edges_df.to_csv(all_bets_path, index=False)
+        sanitize_csv_dataframe(edges_df).to_csv(all_bets_path, index=False)
         print(f"✓ Saved all {len(edges_df)} valid bets to {all_bets_path}\n")
