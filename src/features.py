@@ -38,24 +38,24 @@ def calculate_rolling_stats_no_leakage(df, player_col='PlayerID', date_col='Game
     
     for col in value_cols:
         if window:
-            # Rolling window with shift
-            df[f'{col}_Avg'] = (df.groupby(player_col)[col]
-                                .rolling(window=window, min_periods=1)
-                                .mean()
-                                .reset_index(level=0, drop=True)
-                                .shift(1))
+            # Rolling window with per-player shift (prevents cross-player leakage)
+            rolled = (df.groupby(player_col)[col]
+                      .rolling(window=window, min_periods=1)
+                      .mean()
+                      .reset_index(level=0, drop=True))
+            df[f'{col}_Avg'] = rolled.groupby(df[player_col]).shift(1)
         else:
-            # Expanding window with shift (lifetime average before this game)
-            df[f'{col}_Avg'] = (df.groupby(player_col)[col]
-                                .expanding()
-                                .mean()
-                                .reset_index(level=0, drop=True)
-                                .shift(1))
+            # Expanding window with per-player shift (lifetime average before this game)
+            expanded = (df.groupby(player_col)[col]
+                        .expanding()
+                        .mean()
+                        .reset_index(level=0, drop=True))
+            df[f'{col}_Avg'] = expanded.groupby(df[player_col]).shift(1)
     
     return df
 
 
-def calculate_usage_rate(df):
+def calculate_usage_rate(df, player_col='PlayerID'):
     """
     Calculate usage rate (approximation based on FGA + FTA).
     Usage% ≈ (FGA + 0.44 * FTA) / Team possessions
@@ -63,21 +63,28 @@ def calculate_usage_rate(df):
     
     Args:
         df: DataFrame with game logs
+        player_col: Column identifying each player (falls back to 'PlayerName' if missing)
         
     Returns:
-        pd.DataFrame: DataFrame with USG column
+        pd.DataFrame: DataFrame with USG and USG_Avg columns
     """
     df = df.copy()
+    if player_col not in df.columns:
+        if 'PlayerName' in df.columns:
+            player_col = 'PlayerName'
+        else:
+            raise KeyError(f"Neither '{player_col}' nor 'PlayerName' found in DataFrame")
+
     df['USG'] = ((df['FGA'] + 0.44 * df['FTA']) / df['Minutes'].replace(0, np.nan)) * 48
     df['USG'] = df['USG'].fillna(0).clip(upper=50)  # Cap at 50% usage
     
-    # Calculate rolling usage with no leakage
-    df = df.sort_values(['PlayerID', 'GameDate'])
-    df['USG_Avg'] = (df.groupby('PlayerID')['USG']
-                     .expanding()
-                     .mean()
-                     .reset_index(level=0, drop=True)
-                     .shift(1))
+    # Calculate rolling usage with no cross-player leakage
+    df = df.sort_values([player_col, 'GameDate'])
+    expanded_usg = (df.groupby(player_col)['USG']
+                    .expanding()
+                    .mean()
+                    .reset_index(level=0, drop=True))
+    df['USG_Avg'] = expanded_usg.groupby(df[player_col]).shift(1)
     
     return df
 
@@ -108,16 +115,18 @@ def calculate_missing_usage(df, positions_map, date, team, inactive_players):
     core_usage = calculate_usage_rate(core_usage)
     avg_usage = core_usage.groupby('PlayerName')['USG_Avg'].last()
     
-    # Calculate missing usage by position
-    missing_usage = {'Guards': 0, 'Wings': 0, 'Bigs': 0}
+    # Calculate missing usage by position (map singular position labels to plural buckets)
+    position_buckets = {'Guard': 'Guards', 'Wing': 'Wings', 'Big': 'Bigs'}
+    missing_usage = {'Guards': 0.0, 'Wings': 0.0, 'Bigs': 0.0}
     
     for player_name in inactive_players:
         if player_name in core_players and player_name in avg_usage.index:
             position = positions_map.get(player_name, 'Wing')  # Default to Wing
+            bucket = position_buckets.get(position, 'Wings')
             usage = avg_usage[player_name]
             
             if not np.isnan(usage):
-                missing_usage[position] += usage / 100  # Convert from % to decimal
+                missing_usage[bucket] += usage / 100  # Convert from % to decimal
     
     return {
         'Missing_Usage_Guards': missing_usage['Guards'],
@@ -157,9 +166,12 @@ def build_training_features(db_path='data/courtvision.db', positions_config='con
     Returns:
         pd.DataFrame: Feature matrix for training
     """
-    # Load data
-    engine = create_engine(f'sqlite:///{db_path}')
-    df = pd.read_sql_table('games_log', engine)
+    # Load data with clean engine disposal
+    engine = create_engine(f'sqlite:///{db_path}', connect_args={'timeout': 30})
+    try:
+        df = pd.read_sql_table('games_log', engine)
+    finally:
+        engine.dispose()
     positions_map = load_player_positions(positions_config)
     
     print(f"Loaded {len(df)} game logs from database")

@@ -7,10 +7,14 @@ import os
 import sys
 import asyncio
 import argparse
-from datetime import datetime
+from datetime import datetime, timezone
 from telegram import Bot
 from telegram.error import TelegramError
 from dotenv import load_dotenv
+try:
+    from src.security_utils import escape_telegram_markdown, sanitize_error, validate_outbound_url
+except ImportError:
+    from security_utils import escape_telegram_markdown, sanitize_error, validate_outbound_url
 
 # Load environment variables
 load_dotenv()
@@ -20,12 +24,12 @@ TELEGRAM_CHAT_ID = os.getenv('TELEGRAM_CHAT_ID')
 
 class CourtVisionBot:
     def __init__(self):
+        self.chat_id = TELEGRAM_CHAT_ID
         if not TELEGRAM_BOT_TOKEN:
             print("⚠️ TELEGRAM_BOT_TOKEN not found in .env")
             self.bot = None
         else:
             self.bot = Bot(token=TELEGRAM_BOT_TOKEN)
-            self.chat_id = TELEGRAM_CHAT_ID
 
     async def get_chat_id(self):
         """
@@ -52,7 +56,7 @@ class CourtVisionBot:
                 print("⚠️ No updates found. Please send a message to the bot first.")
                 return None
         except Exception as e:
-            print(f"❌ Error getting updates: {e}")
+            print(f"❌ Error getting updates: {sanitize_error(e)}")
             return None
 
     async def send_alert(self, news_item):
@@ -74,18 +78,20 @@ class CourtVisionBot:
         }.get(news_item.get('status', ''), 'ℹ️')
 
         # Format Date to UTC
-        try:
-            utc_now = datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')
-        except:
-            utc_now = "Unknown Time"
+        utc_now = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+
+        player_txt = escape_telegram_markdown(news_item.get('player', 'Unknown'))
+        team_txt = escape_telegram_markdown(news_item.get('team', 'Unknown'))
+        status_txt = escape_telegram_markdown(news_item.get('status', 'Unknown'))
+        confidence_txt = escape_telegram_markdown(news_item.get('confidence', 'LOW'))
 
         msg = (
-            f"{status_emoji} **INJURY ALERT**\n\n"
-            f"**Player:** {news_item.get('player')}\n"
-            f"**Team:** {news_item.get('team')}\n"
-            f"**Status:** {news_item.get('status')}\n"
-            f"**Confidence:** {news_item.get('confidence')}\n"
-            f"**Time:** {utc_now}\n"
+            f"{status_emoji} *INJURY ALERT*\n\n"
+            f"*Player:* {player_txt}\n"
+            f"*Team:* {team_txt}\n"
+            f"*Status:* {status_txt}\n"
+            f"*Confidence:* {confidence_txt}\n"
+            f"*Time:* {utc_now}\n"
         )
         
         # Add Impact Analysis if available
@@ -93,7 +99,7 @@ class CourtVisionBot:
         if impact_data:
             msg += "\n⚡ *Impact Analysis:*\n"
             for impact in impact_data:
-                p_name = impact['player']
+                p_name = escape_telegram_markdown(impact['player'])
                 
                 # Helper to format change: "15.0 -> 19.2 PTS (+4.2)"
                 def fmt_change(base, inj, diff, label):
@@ -118,9 +124,19 @@ class CourtVisionBot:
                 # Add Betting Recommendations
                 bets = impact.get('bets', [])
                 for bet in bets:
-                    msg += f"   💰 *Bet:* {bet}\n"
+                    msg += f"   💰 *Bet:* {escape_telegram_markdown(bet)}\n"
         
-        msg += f"\n🔗 [View Tweet]({news_item.get('url', '#')})"
+        raw_url = news_item.get('url', '')
+        safe_url = ''
+        if raw_url:
+            try:
+                validated = validate_outbound_url(raw_url, allow_http=True)
+                if '(' not in validated and ')' not in validated:
+                    safe_url = validated
+            except ValueError:
+                safe_url = ''
+        if safe_url:
+            msg += f"\n🔗 [View Tweet]({safe_url})"
 
         # Use Markdown parsing for links
         return await self.send_message(msg, parse_mode='Markdown')
@@ -139,7 +155,7 @@ class CourtVisionBot:
             await self.bot.send_message(chat_id=chat_id, text=text, parse_mode=parse_mode)
             return True
         except TelegramError as e:
-            print(f"❌ Telegram Error: {e}")
+            print(f"❌ Telegram Error: {sanitize_error(e)}")
             return False
 
 def run_test():

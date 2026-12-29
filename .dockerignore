@@ -1,0 +1,61 @@
+# Environment and secrets
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+**/credentials.json
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.secret
+secrets/
+id_rsa*
+id_ed25519*
+
+# Git and CI
+.git
+.gitignore
+.github
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+venv/
+.venv/
+ENV/
+
+# Runtime data, models, and logs
+data/
+logs/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.pkl
+*.joblib
+*.csv
+*.log
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Internal / tests / docs
+tests/
+docs/
+.agent/

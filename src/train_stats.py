@@ -12,7 +12,12 @@ from sklearn.model_selection import train_test_split
 from sklearn.metrics import mean_absolute_error
 import joblib
 import os
-from src.features import build_training_features
+try:
+    from src.features import build_training_features
+    from src.security_utils import resolve_contained_path
+except ImportError:
+    from features import build_training_features
+    from security_utils import resolve_contained_path
 
 
 def prepare_stats_data(features_df, min_minutes=10):
@@ -135,20 +140,20 @@ def save_stats_model(model, output_dir='data/models'):
     """Save trained stats model to disk"""
     os.makedirs(output_dir, exist_ok=True)
     
-    model_path = f"{output_dir}/stats_predictor.pkl"
+    model_path = str(resolve_contained_path(output_dir, "stats_predictor.pkl"))
     joblib.dump(model, model_path)
     
     print(f"\n✓ Saved model: {model_path}")
 
 
 def load_stats_model(models_dir='data/models'):
-    """Load trained stats model from disk"""
-    model_path = f"{models_dir}/stats_predictor.pkl"
+    """Load trained stats model from disk (contained within models_dir)."""
+    model_path = resolve_contained_path(models_dir, "stats_predictor.pkl")
     
-    if not os.path.exists(model_path):
+    if not model_path.exists():
         raise FileNotFoundError("Stats model not found. Train model first.")
     
-    model = joblib.load(model_path)
+    model = joblib.load(str(model_path))
     return model
 
 

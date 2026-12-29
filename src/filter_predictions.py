@@ -6,6 +6,10 @@ Run this AFTER generate_scenarios.py to get the final betting sheet.
 import pandas as pd
 import json
 from datetime import datetime
+try:
+    from src.security_utils import sanitize_csv_dataframe
+except ImportError:
+    from security_utils import sanitize_csv_dataframe
 
 
 def load_active_players(active_players_path='data/active_players.json'):
@@ -48,9 +52,9 @@ def filter_predictions(predictions_path, active_players, output_path=None):
     print(f"  After active filter: {len(filtered_df)}")
     print(f"  Removed: {len(df) - len(filtered_df)} ghost players")
     
-    # Save if output path provided
+    # Save if output path provided (neutralize CSV formula injection)
     if output_path:
-        filtered_df.to_csv(output_path, index=False)
+        sanitize_csv_dataframe(filtered_df).to_csv(output_path, index=False)
         print(f"\n✓ Saved filtered predictions to {output_path}")
     
     return filtered_df

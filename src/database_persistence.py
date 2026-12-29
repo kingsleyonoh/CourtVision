@@ -3,19 +3,89 @@ Database persistence module for CourtVision.
 Handles saving and retrieving data from the database for historical tracking and P&L analysis.
 """
 
+import os
+import threading
+from collections import OrderedDict
 import pandas as pd
 from datetime import datetime, date
 from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
-from setup import (
-    Base, PredictionsLog, BettingSheetLog, 
-    PaperTradingResults, NewsLog, SentAlerts, GamesLog
-)
+try:
+    from src.setup import (
+        Base, PredictionsLog, BettingSheetLog,
+        PaperTradingResults, NewsLog, SentAlerts, GamesLog,
+        configure_sqlite_engine
+    )
+    from src.security_utils import sanitize_error, clamp_limit
+except ImportError:
+    from setup import (
+        Base, PredictionsLog, BettingSheetLog,
+        PaperTradingResults, NewsLog, SentAlerts, GamesLog,
+        configure_sqlite_engine
+    )
+    from security_utils import sanitize_error, clamp_limit
+
+_MAX_CACHED_ENGINES = 8
+_ENGINE_CACHE_LOCK = threading.Lock()
+_ENGINE_CACHE: OrderedDict[str, tuple] = OrderedDict()
+
+
+def _normalize_db_key(db_path: str) -> str:
+    if db_path == ":memory:":
+        return ":memory:"
+    return os.path.abspath(db_path)
+
+
+def get_engine_and_sessionmaker(db_path='data/courtvision.db'):
+    """
+    Get a cached SQLAlchemy engine and sessionmaker for db_path.
+    Uses a bounded LRU cache to prevent engine/connection-pool leaks.
+    """
+    key = _normalize_db_key(db_path)
+    evicted = None
+    with _ENGINE_CACHE_LOCK:
+        cached = _ENGINE_CACHE.get(key)
+        if cached is not None:
+            _ENGINE_CACHE.move_to_end(key)
+            return cached
+
+        engine = configure_sqlite_engine(
+            create_engine(f'sqlite:///{db_path}', echo=False, connect_args={'timeout': 30})
+        )
+        session_factory = sessionmaker(bind=engine)
+        _ENGINE_CACHE[key] = (engine, session_factory)
+
+        if len(_ENGINE_CACHE) > _MAX_CACHED_ENGINES:
+            # Never LRU-evict :memory: engines since disposal destroys in-memory data.
+            evict_key = next((k for k in _ENGINE_CACHE if k != ":memory:"), None)
+            if evict_key is not None:
+                evicted, _ = _ENGINE_CACHE.pop(evict_key)
+
+    if evicted is not None:
+        evicted.dispose()
+    return engine, session_factory
+
+
+def dispose_engines(db_path=None):
+    """Dispose cached SQLAlchemy engine(s) for graceful shutdown or test cleanup."""
+    to_dispose = []
+    with _ENGINE_CACHE_LOCK:
+        if db_path is None:
+            to_dispose = [eng for eng, _ in _ENGINE_CACHE.values()]
+            _ENGINE_CACHE.clear()
+        else:
+            key = _normalize_db_key(db_path)
+            entry = _ENGINE_CACHE.pop(key, None)
+            if entry is not None:
+                to_dispose.append(entry[0])
+    for engine in to_dispose:
+        engine.dispose()
 
 
 def get_session(db_path='data/courtvision.db'):
     """
-    Create a database session.
+    Create a database session backed by a bounded cached engine.
     
     Args:
         db_path: Path to SQLite database
@@ -23,9 +93,8 @@ def get_session(db_path='data/courtvision.db'):
     Returns:
         Session: SQLAlchemy session
     """
-    engine = create_engine(f'sqlite:///{db_path}', echo=False)
-    Session = sessionmaker(bind=engine)
-    return Session()
+    _, session_factory = get_engine_and_sessionmaker(db_path)
+    return session_factory()
 
 
 def save_predictions_to_db(predictions_df, prediction_date, db_path='data/courtvision.db'):
@@ -51,10 +120,9 @@ def save_predictions_to_db(predictions_df, prediction_date, db_path='data/courtv
         if isinstance(prediction_date, date) and not isinstance(prediction_date, datetime):
             prediction_date = datetime.combine(prediction_date, datetime.min.time())
         
-        records_inserted = 0
-        
+        records = []
         for _, row in predictions_df.iterrows():
-            record = PredictionsLog(
+            records.append(PredictionsLog(
                 prediction_date=prediction_date,
                 player_name=row['player'],
                 team=row.get('Team_Full', row.get('Team', '')),
@@ -64,18 +132,18 @@ def save_predictions_to_db(predictions_df, prediction_date, db_path='data/courtv
                 predicted_pts=float(row['pts']),
                 predicted_reb=float(row['reb']),
                 predicted_ast=float(row['ast']),
-                play_probability=float(row['play_probability']) if 'play_probability' in row else None
-            )
-            session.add(record)
-            records_inserted += 1
+                play_probability=float(row['play_probability']) if 'play_probability' in row and pd.notna(row['play_probability']) else None
+            ))
         
+        session.add_all(records)
         session.commit()
+        records_inserted = len(records)
         print(f"  ✓ Saved {records_inserted} predictions to database")
         return records_inserted
         
     except Exception as e:
         session.rollback()
-        print(f"  ✗ Error saving predictions to database: {e}")
+        print(f"  ✗ Error saving predictions to database: {sanitize_error(e)}")
         return 0
     finally:
         session.close()
@@ -103,32 +171,31 @@ def save_betting_sheet_to_db(bets_df, bet_date, db_path='data/courtvision.db'):
         if isinstance(bet_date, date) and not isinstance(bet_date, datetime):
             bet_date = datetime.combine(bet_date, datetime.min.time())
         
-        records_inserted = 0
-        
+        records = []
         for _, row in bets_df.iterrows():
-            record = BettingSheetLog(
+            records.append(BettingSheetLog(
                 bet_date=bet_date,
                 player_name=row['Player'],
                 team=row.get('Team', row.get('Team_Full', '')),
                 market=row.get('Market', ''),
                 bet_type=row.get('Bet_Type', row.get('bet_type', '')),
                 our_line=float(row.get('Our_Line', row.get('our_line', 0))),
-                bookmaker_line=float(row.get('Bookmaker_Line', 0)) if 'Bookmaker_Line' in row else None,
+                bookmaker_line=float(row.get('Bookmaker_Line', 0)) if 'Bookmaker_Line' in row and pd.notna(row['Bookmaker_Line']) else None,
                 edge=float(row.get('Edge', row.get('edge', 0))),
-                confidence=float(row['Confidence']) if 'Confidence' in row else None,
+                confidence=float(row['Confidence']) if 'Confidence' in row and pd.notna(row['Confidence']) else None,
                 scenario=row.get('Scenario', row.get('scenario', '')),
                 portfolio=row.get('Portfolio', 'Selected')
-            )
-            session.add(record)
-            records_inserted += 1
+            ))
         
+        session.add_all(records)
         session.commit()
+        records_inserted = len(records)
         print(f"  ✓ Saved {records_inserted} bet recommendations to database")
         return records_inserted
         
     except Exception as e:
         session.rollback()
-        print(f"  ✗ Error saving betting sheet to database: {e}")
+        print(f"  ✗ Error saving betting sheet to database: {sanitize_error(e)}")
         return 0
     finally:
         session.close()
@@ -152,14 +219,13 @@ def save_paper_trade_results_to_db(results_df, db_path='data/courtvision.db'):
     session = get_session(db_path)
     
     try:
-        records_inserted = 0
-        
+        records = []
         for _, row in results_df.iterrows():
             # Parse dates
             bet_date = pd.to_datetime(row['Date']) if 'Date' in row else datetime.now()
             settlement_date = pd.to_datetime(row['Settlement_Date']) if 'Settlement_Date' in row else bet_date
             
-            record = PaperTradingResults(
+            records.append(PaperTradingResults(
                 bet_date=bet_date,
                 settlement_date=settlement_date,
                 player_name=row['Player'],
@@ -175,17 +241,17 @@ def save_paper_trade_results_to_db(results_df, db_path='data/courtvision.db'):
                 portfolio=row.get('Portfolio', 'Selected'),
                 scenario_condition_met=bool(row.get('Condition_Met', True)) if 'Condition_Met' in row else None,
                 scenario_condition_note=row.get('Condition_Note', '')
-            )
-            session.add(record)
-            records_inserted += 1
+            ))
         
+        session.add_all(records)
         session.commit()
+        records_inserted = len(records)
         print(f"  ✓ Saved {records_inserted} paper trading results to database")
         return records_inserted
         
     except Exception as e:
         session.rollback()
-        print(f"  ✗ Error saving paper trading results to database: {e}")
+        print(f"  ✗ Error saving paper trading results to database: {sanitize_error(e)}")
         return 0
     finally:
         session.close()
@@ -213,10 +279,8 @@ def save_news_to_db(news_list, fetch_date, db_path='data/courtvision.db'):
         if isinstance(fetch_date, date) and not isinstance(fetch_date, datetime):
             fetch_date = datetime.combine(fetch_date, datetime.min.time())
         
-        records_inserted = 0
-        
-        for news_item in news_list:
-            record = NewsLog(
+        records = [
+            NewsLog(
                 fetch_date=fetch_date,
                 player_name=news_item['player'],
                 team=news_item['team'],
@@ -225,16 +289,18 @@ def save_news_to_db(news_list, fetch_date, db_path='data/courtvision.db'):
                 raw_text=news_item.get('raw_text', ''),
                 source=news_item.get('source', '')
             )
-            session.add(record)
-            records_inserted += 1
+            for news_item in news_list
+        ]
         
+        session.add_all(records)
         session.commit()
+        records_inserted = len(records)
         print(f"  ✓ Saved {records_inserted} injury news items to database")
         return records_inserted
         
     except Exception as e:
         session.rollback()
-        print(f"  ✗ Error saving news to database: {e}")
+        print(f"  ✗ Error saving news to database: {sanitize_error(e)}")
         return 0
     finally:
         session.close()
@@ -261,21 +327,26 @@ def check_alert_sent(tweet_id, db_path='data/courtvision.db'):
 
 def save_sent_alert(tweet_id, db_path='data/courtvision.db'):
     """
-    Record that an alert has been sent.
+    Record that an alert has been sent (idempotent on duplicate tweet_id).
     
     Args:
         tweet_id: Unique ID of the tweet
         db_path: Path to database
     """
+    if tweet_id is None or str(tweet_id).strip() == '':
+        return False
     session = get_session(db_path)
     try:
         alert = SentAlerts(tweet_id=str(tweet_id))
         session.add(alert)
         session.commit()
         return True
+    except IntegrityError:
+        session.rollback()
+        return False
     except Exception as e:
         session.rollback()
-        print(f"  ⚠️ Error saving sent alert: {e}")
+        print(f"  ⚠️ Error saving sent alert: {sanitize_error(e)}")
         return False
     finally:
         session.close()
@@ -324,7 +395,7 @@ def get_player_team(player_name, db_path='data/courtvision.db'):
         return None
         
     except Exception as e:
-        print(f"  ⚠️ Error looking up player team: {e}")
+        print(f"  ⚠️ Error looking up player team: {sanitize_error(e)}")
         return None
     finally:
         session.close()
@@ -332,17 +403,19 @@ def get_player_team(player_name, db_path='data/courtvision.db'):
 
 
 
-def get_predictions_for_date(target_date, db_path='data/courtvision.db'):
+def get_predictions_for_date(target_date, db_path='data/courtvision.db', limit=5000):
     """
     Retrieve predictions for a specific date.
     
     Args:
         target_date: Date to query (datetime.date or datetime.datetime)
         db_path: Path to database
+        limit: Maximum number of rows to return (bounded)
         
     Returns:
         pd.DataFrame: Predictions for the given date
     """
+    bounded_limit = clamp_limit(limit, minimum=1, maximum=10000, default=5000)
     session = get_session(db_path)
     
     try:
@@ -353,10 +426,15 @@ def get_predictions_for_date(target_date, db_path='data/courtvision.db'):
             start_datetime = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
             end_datetime = target_date.replace(hour=23, minute=59, second=59, microsecond=999999)
         
-        records = session.query(PredictionsLog).filter(
-            PredictionsLog.prediction_date >= start_datetime,
-            PredictionsLog.prediction_date <= end_datetime
-        ).all()
+        records = (
+            session.query(PredictionsLog)
+            .filter(
+                PredictionsLog.prediction_date >= start_datetime,
+                PredictionsLog.prediction_date <= end_datetime
+            )
+            .limit(bounded_limit)
+            .all()
+        )
         
         if not records:
             return pd.DataFrame()
@@ -451,8 +529,9 @@ def get_paper_trading_summary(days=30, db_path='data/courtvision.db'):
     """
     from datetime import timedelta
     
+    bounded_days = clamp_limit(days, minimum=1, maximum=3650, default=30)
     end_date = datetime.now()
-    start_date = end_date - timedelta(days=days)
+    start_date = end_date - timedelta(days=bounded_days)
     
     return calculate_total_pnl(start_date, end_date, portfolio=None, db_path=db_path)
 

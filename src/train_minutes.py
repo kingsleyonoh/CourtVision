@@ -12,7 +12,12 @@ from sklearn.model_selection import TimeSeriesSplit
 from sklearn.metrics import accuracy_score, mean_absolute_error, roc_auc_score
 import joblib
 import os
-from src.features import build_training_features
+try:
+    from src.features import build_training_features
+    from src.security_utils import resolve_contained_path
+except ImportError:
+    from features import build_training_features
+    from security_utils import resolve_contained_path
 
 
 def prepare_minutes_data(features_df):
@@ -213,8 +218,8 @@ def save_models(classifier, regressor, output_dir='data/models'):
     """Save trained models to disk"""
     os.makedirs(output_dir, exist_ok=True)
     
-    clf_path = f"{output_dir}/minutes_classifier.pkl"
-    reg_path = f"{output_dir}/minutes_regressor.pkl"
+    clf_path = str(resolve_contained_path(output_dir, "minutes_classifier.pkl"))
+    reg_path = str(resolve_contained_path(output_dir, "minutes_regressor.pkl"))
     
     joblib.dump(classifier, clf_path)
     joblib.dump(regressor, reg_path)
@@ -225,15 +230,15 @@ def save_models(classifier, regressor, output_dir='data/models'):
 
 
 def load_models(models_dir='data/models'):
-    """Load trained models from disk"""
-    clf_path = f"{models_dir}/minutes_classifier.pkl"
-    reg_path = f"{models_dir}/minutes_regressor.pkl"
+    """Load trained models from disk (contained within models_dir)."""
+    clf_path = resolve_contained_path(models_dir, "minutes_classifier.pkl")
+    reg_path = resolve_contained_path(models_dir, "minutes_regressor.pkl")
     
-    if not os.path.exists(clf_path) or not os.path.exists(reg_path):
+    if not clf_path.exists() or not reg_path.exists():
         raise FileNotFoundError("Models not found. Train models first.")
     
-    classifier = joblib.load(clf_path)
-    regressor = joblib.load(reg_path)
+    classifier = joblib.load(str(clf_path))
+    regressor = joblib.load(str(reg_path))
     
     return classifier, regressor
 

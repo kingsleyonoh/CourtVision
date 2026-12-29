@@ -1,7 +1,22 @@
 # Environment
 .env
 .env.*
+**/.env
+**/.env.*
 !.env.example
+!**/.env.example
+
+# Secrets & keys
+**/credentials.json
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.secret
+secrets/
+id_rsa*
+id_ed25519*
 
 # Python
 __pycache__/
@@ -21,11 +36,19 @@ ENV/
 # Data (generated at runtime)
 data/
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite3-*
 *.pkl
+*.joblib
 *.csv
 
 # Logs
 logs/
+*.log
 retrain_log.txt
 
 # Testing / Coverage

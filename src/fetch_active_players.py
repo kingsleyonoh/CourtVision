@@ -9,6 +9,10 @@ import requests
 import pandas as pd
 from datetime import datetime
 from dotenv import load_dotenv
+try:
+    from src.security_utils import safe_http_get_json, sanitize_error, validate_path_segment
+except ImportError:
+    from security_utils import safe_http_get_json, sanitize_error, validate_path_segment
 
 load_dotenv()
 
@@ -34,15 +38,16 @@ def fetch_todays_games():
     }
     
     try:
-        response = requests.get(url, params=params)
-        response.raise_for_status()
-        games = response.json()
+        games, _ = safe_http_get_json(url, params=params)
+        if not isinstance(games, list):
+            print("✗ Unexpected response format when fetching games")
+            return []
         
         print(f"✓ Found {len(games)} upcoming NBA games")
         return games
         
-    except requests.exceptions.RequestException as e:
-        print(f"✗ Error fetching games: {e}")
+    except (requests.exceptions.RequestException, ValueError) as e:
+        print(f"✗ Error fetching games: {sanitize_error(e)}")
         return []
 
 
@@ -58,7 +63,12 @@ def fetch_active_players_for_game(event_id, game_info):
     Returns:
         set: Player names with active props
     """
-    url = f"{ODDS_API_BASE}/sports/basketball_nba/events/{event_id}/odds"
+    if not ODDS_API_KEY:
+        print("ERROR: ODDS_API_KEY not found in .env")
+        return set()
+    
+    safe_event_id = validate_path_segment(str(event_id), label='event_id')
+    url = f"{ODDS_API_BASE}/sports/basketball_nba/events/{safe_event_id}/odds"
     params = {
         'apiKey': ODDS_API_KEY,
         'regions': 'us',
@@ -67,14 +77,12 @@ def fetch_active_players_for_game(event_id, game_info):
     }
     
     try:
-        response = requests.get(url, params=params)
-        response.raise_for_status()
-        data = response.json()
+        data, _ = safe_http_get_json(url, params=params)
         
         active_players = set()
         
         # Extract player names from bookmaker data
-        if 'bookmakers' in data and len(data['bookmakers']) > 0:
+        if isinstance(data, dict) and 'bookmakers' in data and len(data['bookmakers']) > 0:
             bookmaker = data['bookmakers'][0]  # Use first bookmaker
             
             for market in bookmaker.get('markets', []):
@@ -86,8 +94,8 @@ def fetch_active_players_for_game(event_id, game_info):
         
         return active_players
         
-    except requests.exceptions.RequestException as e:
-        print(f"  ✗ Error fetching props for {game_info['home_team']} vs {game_info['away_team']}: {e}")
+    except (requests.exceptions.RequestException, ValueError) as e:
+        print(f"  ✗ Error fetching props for {game_info['home_team']} vs {game_info['away_team']}: {sanitize_error(e)}")
         return set()
 
 
@@ -147,7 +155,10 @@ def save_active_players(active_players, output_path='data/active_players.json'):
         'players': active_players  # Save the full dict with team info
     }
     
-    with open(output_path, 'w') as f:
+    parent_dir = os.path.dirname(output_path)
+    if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
+    with open(output_path, 'w', encoding='utf-8') as f:
         json.dump(output_data, f, indent=2)
     
     print(f"\n✓ Saved active players to {output_path}")

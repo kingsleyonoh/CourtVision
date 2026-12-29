@@ -8,6 +8,10 @@ from dataclasses import dataclass, field
 from typing import Optional
 from dotenv import load_dotenv
 from datetime import datetime
+try:
+    from src.security_utils import validate_path_segment, validate_extension, resolve_contained_path
+except ImportError:
+    from security_utils import validate_path_segment, validate_extension, resolve_contained_path
 
 # Load environment variables
 load_dotenv()
@@ -67,7 +71,7 @@ class PipelineConfig:
     def get_dated_filename(self, base_name: str, extension: str = 'csv', 
                           use_date: Optional[datetime] = None) -> str:
         """
-        Generate a filename with date suffix.
+        Generate a filename with date suffix contained inside self.data_dir.
         
         Args:
             base_name: Base filename (e.g., 'predictions')
@@ -75,11 +79,16 @@ class PipelineConfig:
             use_date: Date to use (default: target_date or today)
             
         Returns:
-            str: Filename with date suffix (e.g., 'predictions_2025-12-01.csv')
+            str: Filename with date suffix (e.g., 'data/predictions_2025-12-01.csv')
         """
+        safe_base = validate_path_segment(base_name, label='base_name')
+        safe_ext = validate_extension(extension)
         date_to_use = use_date or self.target_date or datetime.now()
         date_str = date_to_use.strftime('%Y-%m-%d')
-        return f"{self.data_dir}/{base_name}_{date_str}.{extension}"
+        filename = f"{safe_base}_{date_str}.{safe_ext}"
+        # Enforce strict directory containment and block symlink escapes
+        resolve_contained_path(self.data_dir, filename)
+        return f"{self.data_dir}/{filename}"
     
     def check_api_keys(self, required_keys: list) -> tuple[bool, list]:
         """

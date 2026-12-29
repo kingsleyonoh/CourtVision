@@ -15,13 +15,18 @@ import os
 class BacktestEngine:
     def __init__(self, db_path='data/courtvision.db'):
         self.db_path = db_path
-        self.engine = create_engine(f'sqlite:///{db_path}')
+        self.engine = create_engine(f'sqlite:///{db_path}', connect_args={'timeout': 30})
         
         # Load models
         print("Loading models...")
         self.minutes_classifier, self.minutes_regressor = load_minutes_models()
         self.stats_model = load_stats_model()
         print("✓ Models loaded")
+
+    def close(self):
+        """Dispose database engine cleanly."""
+        if getattr(self, 'engine', None) is not None:
+            self.engine.dispose()
         
     def load_data(self):
         """Load features and odds data"""
@@ -173,24 +178,21 @@ class BacktestEngine:
         print("Simulating bets...")
         
         bets = []
-        for _, row in merged.iterrows():
-            prediction = row['Prediction']
-            line = row['Line']
-            odds = row['Odds']
+        for row in merged.itertuples(index=False):
+            prediction = row.Prediction
+            line = row.Line
+            odds = row.Odds
             actual = 0
             
-            if row['Market'] == 'player_points':
-                actual = row['PTS']
-            elif row['Market'] == 'player_rebounds':
-                actual = row['REB']
-            elif row['Market'] == 'player_assists':
-                actual = row['AST']
+            if row.Market == 'player_points':
+                actual = row.PTS
+            elif row.Market == 'player_rebounds':
+                actual = row.REB
+            elif row.Market == 'player_assists':
+                actual = row.AST
                 
-            # Calculate Edge
-            # Simple edge: Prediction - Line
             diff = prediction - line
             
-            # Bet Logic
             bet_type = None
             if diff > min_edge:
                 bet_type = 'OVER'
@@ -198,28 +200,17 @@ class BacktestEngine:
                 bet_type = 'UNDER'
                 
             if bet_type:
-                # Check outcome
-                win = False
-                if bet_type == 'OVER':
-                    win = actual > line
-                else:
-                    win = actual < line
-                    
-                # PnL
+                win = (actual > line) if bet_type == 'OVER' else (actual < line)
                 stake = 100
-                pnl = 0
                 if win:
-                    if odds > 0:
-                        pnl = stake * (odds / 100)
-                    else:
-                        pnl = stake * (100 / abs(odds))
+                    pnl = stake * (odds / 100) if odds > 0 else stake * (100 / abs(odds))
                 else:
                     pnl = -stake
                     
                 bets.append({
-                    'Date': row['GameDate'], # From features
-                    'Player': row['PlayerName'],
-                    'Market': row['Market'],
+                    'Date': row.GameDate,
+                    'Player': row.PlayerName,
+                    'Market': row.Market,
                     'Line': line,
                     'Prediction': prediction,
                     'Bet': bet_type,
@@ -259,5 +250,8 @@ class BacktestEngine:
 
 if __name__ == '__main__':
     engine = BacktestEngine()
-    engine.load_data()
-    engine.run_backtest()
+    try:
+        engine.load_data()
+        engine.run_backtest()
+    finally:
+        engine.close()

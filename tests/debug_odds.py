@@ -8,6 +8,14 @@ import os
 import requests
 from dotenv import load_dotenv
 import json
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+from src.security_utils import (
+    safe_http_get_json,
+    sanitize_error,
+    close_http_session,
+    validate_path_segment,
+)
 
 load_dotenv()
 
@@ -30,10 +38,7 @@ events_params = {
 }
 
 try:
-    events_response = requests.get(events_url, params=events_params)
-    events_response.raise_for_status()
-    
-    events_data = events_response.json()
+    events_data, events_headers = safe_http_get_json(events_url, params=events_params)
     
     # The response is wrapped in a structure with 'data' field
     if isinstance(events_data, dict) and 'data' in events_data:
@@ -59,13 +64,14 @@ try:
     print(f"  Commence: {first_event.get('commence_time')}")
     
     # Check quota
-    remaining = events_response.headers.get('x-requests-remaining', 'unknown')
-    used = events_response.headers.get('x-requests-last', 'unknown')
+    remaining = events_headers.get('x-requests-remaining', 'unknown')
+    used = events_headers.get('x-requests-last', 'unknown')
     print(f"\n  Quota used for events: {used}")
     print(f"  Remaining: {remaining}")
     
 except Exception as e:
-    print(f"❌ Error fetching events: {e}")
+    print(f"❌ Error fetching events: {sanitize_error(e)}")
+    close_http_session()
     exit(1)
 
 # Step 2: Fetch odds for the first event
@@ -73,6 +79,7 @@ print(f"\n{'='*60}")
 print("STEP 2: Fetching odds for first event...")
 print(f"Event ID: {event_id}\n")
 
+event_id = validate_path_segment(str(event_id), "event_id")
 odds_url = f"{ODDS_API_BASE}/historical/sports/{sport}/events/{event_id}/odds"
 odds_params = {
     'apiKey': ODDS_API_KEY,
@@ -83,12 +90,9 @@ odds_params = {
 }
 
 try:
-    odds_response = requests.get(odds_url, params=odds_params)
-    odds_response.raise_for_status()
+    odds_data, odds_headers = safe_http_get_json(odds_url, params=odds_params)
     
-    odds_data = odds_response.json()
-    
-    print(f"✓ Success! Status: {odds_response.status_code}")
+    print("✓ Success!")
     
     # Extract the actual data
     if 'data' in odds_data:
@@ -115,8 +119,8 @@ try:
                         break
     
     # Check quota
-    remaining = odds_response.headers.get('x-requests-remaining', 'unknown')
-    used = odds_response.headers.get('x-requests-last', 'unknown')
+    remaining = odds_headers.get('x-requests-remaining', 'unknown')
+    used = odds_headers.get('x-requests-last', 'unknown')
     print(f"\n  Quota used for odds: {used}")
     print(f"  Remaining: {remaining}")
     
@@ -125,7 +129,7 @@ try:
     print(f"{'='*60}")
     
 except Exception as e:
-    print(f"❌ Error fetching odds: {e}")
-    if hasattr(e, 'response'):
-        print(f"Response: {e.response.text}")
+    print(f"❌ Error fetching odds: {sanitize_error(e)}")
     exit(1)
+finally:
+    close_http_session()
