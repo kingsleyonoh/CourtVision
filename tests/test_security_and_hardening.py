@@ -59,6 +59,7 @@ class TestOutboundUrlAndHttpSecurity:
             "https://[::ffff:127.0.0.1]/",
             "https://[2002:7f00:0001::]/",
             "https://[2001:0000:4136:e378:8000:63bf:80ff:fffe]/",
+            "https://[2606:4700:4700::1111%25eth0]/",
             "https://0.0.0.0/",
             "https://2130706433/",
             "https://0x7f000001/",
@@ -251,14 +252,20 @@ class TestOutboundUrlAndHttpSecurity:
         fake_pwd = "synthPwdValue"
         raw_url = (
             f"conn failed https://alice:{fake_pass}@db.example.com/app "
-            f"and https://:{fake_only}@cache.example.com/0"
+            f"and https://:{fake_only}@cache.example.com/0 "
+            "and https://user:p@ss@w0rd@db.example.com:5432/mydb "
+            "and redis+tls://ruser:rsecret@redis.example.com:6379/0"
         )
         cleaned_url = security_utils.sanitize_error(raw_url)
         assert fake_pass not in cleaned_url
         assert "alice" not in cleaned_url
         assert fake_only not in cleaned_url
+        assert "p@ss@w0rd" not in cleaned_url
+        assert "rsecret" not in cleaned_url
         assert "https://[REDACTED]@db.example.com/app" in cleaned_url
         assert "https://[REDACTED]@cache.example.com/0" in cleaned_url
+        assert "https://[REDACTED]@db.example.com:5432/mydb" in cleaned_url
+        assert "redis+tls://[REDACTED]@redis.example.com:6379/0" in cleaned_url
 
         payload = json.dumps(
             {
@@ -289,6 +296,21 @@ class TestOutboundUrlAndHttpSecurity:
         assert "plainSynth2" not in cleaned_plain
         assert "plainSynth3" not in cleaned_plain
         assert "ok=yes" in cleaned_plain
+
+    def test_sanitize_error_redos_resistant(self):
+        import time
+
+        cases = [
+            ("alnum_100k", "a" * 100_000),
+            ("url_no_at_50k", "https://" + "a" * 50_000 + " @"),
+            ("unclosed_json_api_key_50k", '{"api_key": "' + "a" * 50_000),
+        ]
+        for label, payload in cases:
+            start = time.perf_counter()
+            out = security_utils.sanitize_error(payload)
+            elapsed = time.perf_counter() - start
+            assert out == payload, f"Unexpected mutation for {label}"
+            assert elapsed < 0.5, f"ReDoS regression on {label}: {elapsed:.4f}s"
 
     def test_main_fatal_traceback_is_sanitized(self, capsys):
         import main as app_main

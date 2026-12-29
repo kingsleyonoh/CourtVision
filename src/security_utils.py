@@ -28,7 +28,7 @@ _NUMERIC_STR_RE = re.compile(r"^[+-]?\d+(\.\d+)?$")
 _IPV4_NUM_LABEL_RE = re.compile(r"^(?:0[xX][0-9a-fA-F]*|[0-9]+)$")
 
 _URL_CREDENTIALS_RE = re.compile(
-    r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s\"'?,#}\])<>]+)@"
+    r"(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,15}://)([^/\s\"'?,#}\])<>]+)@"
 )
 _SECRET_QUERY_RE = re.compile(
     r"(?i)([?&](?:apiKey|api_key|apikey|x-api-key|key|token|access_token|refresh_token|auth|secret|client_secret|password|passwd|bot_token)=)[^&\s'\"#}\])<>]+"
@@ -180,6 +180,9 @@ def validate_outbound_url(
     if _is_non_canonical_ipv4(hostname):
         raise ValueError(f"Disallowed non-canonical IPv4 target: {hostname}")
 
+    if "%" in hostname:
+        raise ValueError(f"Disallowed scoped IP target: {hostname}")
+
     try:
         ip = ipaddress.ip_address(hostname)
     except ValueError:
@@ -263,7 +266,8 @@ def resolve_contained_path(base_dir: str | os.PathLike[str], *parts: str) -> Pat
 def sanitize_error(error: Any) -> str:
     """Redact credentials, API keys, bot tokens, and auth headers from error strings before logging."""
     msg = str(error)
-    msg = _URL_CREDENTIALS_RE.sub(r"\1[REDACTED]@", msg)
+    if "://" in msg and "@" in msg:
+        msg = _URL_CREDENTIALS_RE.sub(r"\1[REDACTED]@", msg)
     msg = _SECRET_QUERY_RE.sub(r"\1[REDACTED]", msg)
     msg = _TELEGRAM_TOKEN_RE.sub(r"\1[REDACTED]", msg)
     msg = _APIFY_KEY_RE.sub("[REDACTED]", msg)
