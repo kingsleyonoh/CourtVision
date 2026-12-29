@@ -14,6 +14,7 @@ import os
 import json
 import time
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 from apify_client import ApifyClient
 from openai import OpenAI
 from dotenv import load_dotenv
@@ -43,11 +44,26 @@ VALID_STATUSES = {'OUT', 'DOUBTFUL', 'QUESTIONABLE', 'AVAILABLE'}
 VALID_CONFIDENCES = {'HIGH', 'LOW'}
 
 
+_ALLOWED_TWEET_HOSTS = {
+    "twitter.com",
+    "www.twitter.com",
+    "x.com",
+    "www.x.com",
+    "mobile.twitter.com",
+    "mobile.x.com",
+}
+
+
 def _safe_tweet_url(raw_url, tweet_id):
-    """Validate tweet URL against SSRF/scheme injection."""
+    """Validate tweet URL against SSRF, scheme injection, and allowed X/Twitter hosts."""
     candidate = raw_url or f"https://twitter.com/x/status/{tweet_id}"
     try:
-        return validate_outbound_url(candidate, allow_http=True)
+        validated = validate_outbound_url(candidate, allow_http=True)
+        parsed = urlsplit(validated)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if host not in _ALLOWED_TWEET_HOSTS:
+            return ""
+        return validated
     except ValueError:
         return ""
 
@@ -56,18 +72,20 @@ def _validate_parsed_injury(parsed):
     """Validate LLM-extracted injury JSON structure and field bounds."""
     if not isinstance(parsed, dict):
         return {"status": "ERROR"}
-    status = str(parsed.get("status", "")).upper().strip()
-    if status == "NONE":
+    raw_status = parsed.get("status")
+    status = raw_status.upper().strip() if isinstance(raw_status, str) else ""
+    if status == "NONE" or status not in VALID_STATUSES:
         return {"status": "NONE"}
-    if status not in VALID_STATUSES:
-        return {"status": "NONE"}
-    player = str(parsed.get("player", "")).strip()[:100]
-    team = str(parsed.get("team", "NONE")).strip()[:100] or "NONE"
-    confidence = str(parsed.get("confidence", "LOW")).upper().strip()
-    if confidence not in VALID_CONFIDENCES:
-        confidence = "LOW"
+    raw_player = parsed.get("player")
+    player = raw_player.strip()[:100] if isinstance(raw_player, str) else ""
     if not player:
         return {"status": "NONE"}
+    raw_team = parsed.get("team")
+    team = (raw_team.strip()[:100] if isinstance(raw_team, str) else "") or "NONE"
+    raw_confidence = parsed.get("confidence")
+    confidence = raw_confidence.upper().strip() if isinstance(raw_confidence, str) else "LOW"
+    if confidence not in VALID_CONFIDENCES:
+        confidence = "LOW"
     return {
         "player": player,
         "team": team,
@@ -285,7 +303,7 @@ class NewsMonitor:
                 print(f"  [DETECTED] {player_name} ({team_full_name}) is {parsed['status']}")
                 
                 # Validate Tweet URL
-                tweet_url = _safe_tweet_url(t.get('url', t.get('twitterUrl', '')), tweet_id)
+                tweet_url = _safe_tweet_url(t.get('url') or t.get('twitterUrl') or '', tweet_id)
                 
                 news_item = {
                     'date': created_at_str,

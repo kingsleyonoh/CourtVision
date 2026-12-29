@@ -32,6 +32,8 @@ _ENGINE_CACHE: OrderedDict[str, tuple] = OrderedDict()
 
 
 def _normalize_db_key(db_path: str) -> str:
+    if db_path == ":memory:":
+        return ":memory:"
     return os.path.abspath(db_path)
 
 
@@ -55,7 +57,10 @@ def get_engine_and_sessionmaker(db_path='data/courtvision.db'):
         _ENGINE_CACHE[key] = (engine, session_factory)
 
         if len(_ENGINE_CACHE) > _MAX_CACHED_ENGINES:
-            _, (evicted, _) = _ENGINE_CACHE.popitem(last=False)
+            # Never LRU-evict :memory: engines since disposal destroys in-memory data.
+            evict_key = next((k for k in _ENGINE_CACHE if k != ":memory:"), None)
+            if evict_key is not None:
+                evicted, _ = _ENGINE_CACHE.pop(evict_key)
 
     if evicted is not None:
         evicted.dispose()
@@ -390,7 +395,7 @@ def get_player_team(player_name, db_path='data/courtvision.db'):
         return None
         
     except Exception as e:
-        print(f"  ⚠️ Error looking up player team: {e}")
+        print(f"  ⚠️ Error looking up player team: {sanitize_error(e)}")
         return None
     finally:
         session.close()

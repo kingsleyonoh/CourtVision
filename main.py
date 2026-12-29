@@ -473,7 +473,7 @@ def main():
     except Exception as e:
         print(f"\nFatal error: {sanitize_error(e)}")
         import traceback
-        traceback.print_exc()
+        print(sanitize_error(traceback.format_exc()), file=sys.stderr)
         sys.exit(2)
     finally:
         # Graceful resource cleanup

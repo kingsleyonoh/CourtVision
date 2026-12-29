@@ -10,7 +10,12 @@ from dotenv import load_dotenv
 import json
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-from src.security_utils import safe_http_get_json, sanitize_error, close_http_session
+from src.security_utils import (
+    safe_http_get_json,
+    sanitize_error,
+    close_http_session,
+    validate_path_segment,
+)
 
 load_dotenv()
 
@@ -74,6 +79,7 @@ print(f"\n{'='*60}")
 print("STEP 2: Fetching odds for first event...")
 print(f"Event ID: {event_id}\n")
 
+event_id = validate_path_segment(str(event_id), "event_id")
 odds_url = f"{ODDS_API_BASE}/historical/sports/{sport}/events/{event_id}/odds"
 odds_params = {
     'apiKey': ODDS_API_KEY,

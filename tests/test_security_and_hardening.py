@@ -52,8 +52,26 @@ class TestOutboundUrlAndHttpSecurity:
             "https://10.0.0.5/internal",
             "https://192.168.1.1/router",
             "https://172.16.0.1/internal",
+            "https://100.64.0.1/cgnat",
+            "https://100.100.100.200/latest/meta-data/",
             "https://[::1]/admin",
+            "https://[::ffff:100.64.0.1]/",
+            "https://[::ffff:127.0.0.1]/",
+            "https://[2002:7f00:0001::]/",
+            "https://[2001:0000:4136:e378:8000:63bf:80ff:fffe]/",
             "https://0.0.0.0/",
+            "https://2130706433/",
+            "https://0x7f000001/",
+            "https://0177.0.0.1/",
+            "https://127.1/",
+            "https://0x7f.0.0.1/",
+            "https://127.0.0.1.nip.io/",
+            "https://localtest.me/",
+            "https://sub.localtest.me/",
+            "https://host.docker.internal/",
+            "https://10.0.0.1.sslip.io/",
+            "https://example.com\\@127.0.0.1/",
+            "https://api.example.com/\x7fpath",
             "https://api.example.com/bad path",
         ],
     )
@@ -69,7 +87,45 @@ class TestOutboundUrlAndHttpSecurity:
         url = "http://twitter.com/x/status/12345"
         assert security_utils.validate_outbound_url(url, allow_http=True) == url
 
+    def test_validate_outbound_url_resolve_dns_checks_resolved_ips(self):
+        import socket
+
+        url = "https://api.example.com/v4/sports"
+        # Public IP succeeds
+        public_info = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+        with patch.object(security_utils.socket, "getaddrinfo", return_value=public_info):
+            assert security_utils.validate_outbound_url(url, resolve_dns=True) == url
+
+        # Private / CGNAT / IPv4-mapped targets fail closed
+        for bad_ip in ("127.0.0.1", "100.64.0.1", "100.100.100.200", "::ffff:100.64.0.1", "10.0.0.1"):
+            bad_info = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (bad_ip, 443))]
+            with patch.object(security_utils.socket, "getaddrinfo", return_value=bad_info):
+                with pytest.raises(ValueError, match="disallowed IP"):
+                    security_utils.validate_outbound_url(url, resolve_dns=True)
+
+        # Unresolvable or empty DNS fails closed
+        with patch.object(security_utils.socket, "getaddrinfo", side_effect=socket.gaierror("NXDOMAIN")):
+            with pytest.raises(ValueError, match="DNS resolution failed"):
+                security_utils.validate_outbound_url(url, resolve_dns=True)
+        with patch.object(security_utils.socket, "getaddrinfo", return_value=[]):
+            with pytest.raises(ValueError, match="no addresses"):
+                security_utils.validate_outbound_url(url, resolve_dns=True)
+
+    def test_safe_http_get_json_blocks_dns_to_private_ip(self):
+        import socket
+
+        bad_info = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("100.64.0.1", 443))]
+        mock_session = MagicMock()
+        with patch.object(security_utils.socket, "getaddrinfo", return_value=bad_info):
+            with patch.object(security_utils, "_get_http_session", return_value=mock_session):
+                with pytest.raises(ValueError, match="disallowed IP"):
+                    security_utils.safe_http_get_json("https://api.the-odds-api.com/v4/sports")
+        mock_session.get.assert_not_called()
+
     def test_safe_http_get_json_refuses_redirects_and_sets_timeout(self):
+        import socket
+
+        public_info = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
         mock_response = MagicMock()
         mock_response.status_code = 302
         mock_response.headers = {"Location": "https://169.254.169.254/"}
@@ -77,9 +133,10 @@ class TestOutboundUrlAndHttpSecurity:
         mock_session = MagicMock()
         mock_session.get.return_value = mock_response
 
-        with patch.object(security_utils, "_get_http_session", return_value=mock_session):
-            with pytest.raises(requests.exceptions.HTTPError, match="Redirect refused"):
-                security_utils.safe_http_get_json("https://api.the-odds-api.com/v4/sports")
+        with patch.object(security_utils.socket, "getaddrinfo", return_value=public_info):
+            with patch.object(security_utils, "_get_http_session", return_value=mock_session):
+                with pytest.raises(requests.exceptions.HTTPError, match="Redirect refused"):
+                    security_utils.safe_http_get_json("https://api.the-odds-api.com/v4/sports")
 
         _, kwargs = mock_session.get.call_args
         assert kwargs["allow_redirects"] is False
@@ -87,6 +144,9 @@ class TestOutboundUrlAndHttpSecurity:
         mock_response.close.assert_called_once()
 
     def test_safe_http_get_json_enforces_size_cap(self):
+        import socket
+
+        public_info = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
         mock_response = MagicMock()
         mock_response.status_code = 200
         mock_response.headers = {"Content-Length": "999"}
@@ -95,15 +155,19 @@ class TestOutboundUrlAndHttpSecurity:
         mock_session = MagicMock()
         mock_session.get.return_value = mock_response
 
-        with patch.object(security_utils, "_get_http_session", return_value=mock_session):
-            with pytest.raises(ValueError, match="exceeds size limit"):
-                security_utils.safe_http_get_json(
-                    "https://api.the-odds-api.com/v4/sports",
-                    max_bytes=100,
-                )
+        with patch.object(security_utils.socket, "getaddrinfo", return_value=public_info):
+            with patch.object(security_utils, "_get_http_session", return_value=mock_session):
+                with pytest.raises(ValueError, match="exceeds size limit"):
+                    security_utils.safe_http_get_json(
+                        "https://api.the-odds-api.com/v4/sports",
+                        max_bytes=100,
+                    )
         mock_response.close.assert_called_once()
 
     def test_safe_http_get_json_enforces_streaming_size_cap(self):
+        import socket
+
+        public_info = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
         mock_response = MagicMock()
         mock_response.status_code = 200
         mock_response.headers = {}
@@ -113,31 +177,134 @@ class TestOutboundUrlAndHttpSecurity:
         mock_session = MagicMock()
         mock_session.get.return_value = mock_response
 
-        with patch.object(security_utils, "_get_http_session", return_value=mock_session):
-            with pytest.raises(ValueError, match="exceeds size limit"):
-                security_utils.safe_http_get_json(
-                    "https://api.the-odds-api.com/v4/sports",
-                    max_bytes=100,
-                )
+        with patch.object(security_utils.socket, "getaddrinfo", return_value=public_info):
+            with patch.object(security_utils, "_get_http_session", return_value=mock_session):
+                with pytest.raises(ValueError, match="exceeds size limit"):
+                    security_utils.safe_http_get_json(
+                        "https://api.the-odds-api.com/v4/sports",
+                        max_bytes=100,
+                    )
         mock_response.close.assert_called_once()
+
+    def test_close_http_session_recreates_in_other_threads(self):
+        import threading
+
+        holder = {}
+
+        def grab_first():
+            holder["s1"] = security_utils._get_http_session()
+
+        t1 = threading.Thread(target=grab_first)
+        t1.start()
+        t1.join()
+
+        # Close from main thread while holder["s1"] was created on another thread
+        security_utils.close_http_session()
+
+        def grab_second():
+            holder["s2"] = security_utils._get_http_session()
+
+        t2 = threading.Thread(target=grab_second)
+        t2.start()
+        t2.join()
+
+        assert holder["s1"] is not holder["s2"]
+        # Same thread after close also gets a fresh session
+        s_main = security_utils._get_http_session()
+        security_utils.close_http_session()
+        s_main2 = security_utils._get_http_session()
+        assert s_main is not s_main2
+        security_utils.close_http_session()
 
     def test_sanitize_error_redacts_secrets(self):
         fake_key = "testkey999888777"
-        fake_sk = "sk" + "-testvalue" + "1234567890abcd"
-        fake_bot = "bot" + "123456789:" + "AAFakeBotTokenPlaceholder123"
-        fake_bearer = "eyJhbGciOiJIUzI1NiJ9" + ".payload"
+        fake_sk = "sk" + "-testvalue" + "1234567890abcd-"
+        fake_bot = "bot" + "123456789:" + "AAFakeBotTokenPlaceholder123-"
+        fake_raw_bot = "987654321:" + "ZZFakeRawBotTokenValue456789-"
+        fake_apify = "apify_api_" + "SyntheticTokenValue12345-"
+        fake_bearer = "eyJhbGciOiJIUzI1NiJ9" + ".abc+def/ghi=="
+        fake_basic = "dXNlcjpzeW50aGV0aWNwYXNz=="
         raw = (
             f"401 for https://api.example.com/v4?apiKey={fake_key}&regions=us "
             f"Bearer {fake_bearer} "
+            f"Basic {fake_basic} "
             f"{fake_bot} "
+            f"{fake_raw_bot} "
+            f"{fake_apify} "
             f"{fake_sk}"
         )
         cleaned = security_utils.sanitize_error(raw)
-        assert fake_key not in cleaned
-        assert "eyJhbGciOiJIUzI1NiJ9" not in cleaned
-        assert "AAFakeBotTokenPlaceholder123" not in cleaned
-        assert fake_sk not in cleaned
+        for secret in (fake_key, "eyJhbGciOiJIUzI1NiJ9", "abc+def/ghi==", fake_basic,
+                       "AAFakeBotTokenPlaceholder123", "ZZFakeRawBotTokenValue456789",
+                       fake_apify, fake_sk):
+            assert secret not in cleaned, f"Secret leaked: {secret!r} in {cleaned!r}"
+        assert "Placeholder123-" not in cleaned
+        assert "Value456789-" not in cleaned
+        assert "12345-" not in cleaned
+        assert "abcd-" not in cleaned
         assert "[REDACTED]" in cleaned
+
+    def test_sanitize_error_redacts_url_creds_and_kv_without_overredaction(self):
+        fake_pass = "synthP@ss123"
+        fake_only = "onlyPassSynth"
+        fake_secret = "synthApiSecret99"
+        fake_pwd = "synthPwdValue"
+        raw_url = (
+            f"conn failed https://alice:{fake_pass}@db.example.com/app "
+            f"and https://:{fake_only}@cache.example.com/0"
+        )
+        cleaned_url = security_utils.sanitize_error(raw_url)
+        assert fake_pass not in cleaned_url
+        assert "alice" not in cleaned_url
+        assert fake_only not in cleaned_url
+        assert "https://[REDACTED]@db.example.com/app" in cleaned_url
+        assert "https://[REDACTED]@cache.example.com/0" in cleaned_url
+
+        payload = json.dumps(
+            {
+                "api_key": fake_secret,
+                "password": fake_pwd,
+                "x-api-key": "synthXKey",
+                "bot_token": "synthBotTok",
+                "refresh_token": "synthRefTok",
+                "email": "user@example.com",
+                "status": "ok",
+                "url": "https://api.example.com",
+            }
+        )
+        cleaned_json = security_utils.sanitize_error(payload)
+        parsed = json.loads(cleaned_json)
+        assert parsed["api_key"] == "[REDACTED]"
+        assert parsed["password"] == "[REDACTED]"
+        assert parsed["x-api-key"] == "[REDACTED]"
+        assert parsed["bot_token"] == "[REDACTED]"
+        assert parsed["refresh_token"] == "[REDACTED]"
+        assert parsed["email"] == "user@example.com"
+        assert parsed["status"] == "ok"
+        assert parsed["url"] == "https://api.example.com"
+
+        plain = "error apikey=plainSynth1 token: plainSynth2 passwd=plainSynth3 ok=yes"
+        cleaned_plain = security_utils.sanitize_error(plain)
+        assert "plainSynth1" not in cleaned_plain
+        assert "plainSynth2" not in cleaned_plain
+        assert "plainSynth3" not in cleaned_plain
+        assert "ok=yes" in cleaned_plain
+
+    def test_main_fatal_traceback_is_sanitized(self, capsys):
+        import main as app_main
+
+        fake_tok = "apify_api_" + "SyntheticFatalTraceTok123"
+        mock_orch = MagicMock()
+        mock_orch.run_news_pipeline.side_effect = RuntimeError(f"boom {fake_tok}")
+        with patch.object(app_main, "PipelineOrchestrator", return_value=mock_orch):
+            with patch("sys.argv", ["main.py", "--news"]):
+                with pytest.raises(SystemExit) as exc:
+                    app_main.main()
+        assert exc.value.code == 2
+        captured = capsys.readouterr()
+        assert fake_tok not in captured.out
+        assert fake_tok not in captured.err
+        assert "[REDACTED]" in captured.err
 
     def test_fetch_active_players_rejects_traversal_event_id(self):
         with patch.object(fetch_active_players, "ODDS_API_KEY", "dummy-key"):
@@ -201,18 +368,35 @@ class TestPathAndCsvSafety:
     def test_sanitize_csv_dataframe_neutralizes_formulas_keeps_numbers(self):
         df = pd.DataFrame(
             {
-                "player": ["=CMD|' /C calc'!A0", "+HYPERLINK(1)", "@SUM(A1)", "LeBron James"],
-                "line_str": ["-2.5", "+110", "-105", "18.5"],
-                "edge": [-3.2, 2.5, 0.0, 4.1],
+                "player": [
+                    "=CMD|' /C calc'!A0",
+                    "+HYPERLINK(1)",
+                    "@SUM(A1)",
+                    " =CMD|' /C calc'!A0",
+                    " +HYPERLINK(1)",
+                    "\n=1+1",
+                    "\t-105",
+                    "\r+110",
+                    " -105",
+                    "LeBron James",
+                ],
+                "line_str": ["-2.5", "+110", "-105", "-3.5", "18.5", "0", "1", "2", "3", "4"],
+                "edge": [-3.2, 2.5, 0.0, 4.1, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
             }
         )
         out = security_utils.sanitize_csv_dataframe(df)
         assert out.loc[0, "player"].startswith("'=CMD")
         assert out.loc[1, "player"].startswith("'+HYPERLINK")
         assert out.loc[2, "player"].startswith("'@SUM")
-        assert out.loc[3, "player"] == "LeBron James"
-        assert list(out["line_str"]) == ["-2.5", "+110", "-105", "18.5"]
-        assert list(out["edge"]) == [-3.2, 2.5, 0.0, 4.1]
+        assert out.loc[3, "player"] == "' =CMD|' /C calc'!A0"
+        assert out.loc[4, "player"] == "' +HYPERLINK(1)"
+        assert out.loc[5, "player"] == "'\n=1+1"
+        assert out.loc[6, "player"] == "'\t-105"
+        assert out.loc[7, "player"] == "'\r+110"
+        assert out.loc[8, "player"] == "' -105"
+        assert out.loc[9, "player"] == "LeBron James"
+        assert list(out["line_str"]) == ["-2.5", "+110", "-105", "-3.5", "18.5", "0", "1", "2", "3", "4"]
+        assert list(out["edge"]) == [-3.2, 2.5, 0.0, 4.1, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
 
     def test_clamp_limit_enforces_bounds(self):
         assert security_utils.clamp_limit(-5, minimum=1, maximum=100, default=10) == 1
@@ -230,8 +414,10 @@ class TestTelegramAndNewsHardening:
         assert r"\_" in escaped
         assert r"\*" in escaped
         assert r"\[" in escaped
-        assert r"\]" in escaped
+        assert r"\]" not in escaped
+        assert "]" in escaped
         assert r"\`" in escaped
+        assert "\\" not in escaped.replace(r"\_", "").replace(r"\*", "").replace(r"\[", "").replace(r"\`", "")
 
     def test_telegram_bot_missing_token_initializes_chat_id(self):
         with patch.object(telegram_bot, "TELEGRAM_BOT_TOKEN", None):
@@ -262,11 +448,30 @@ class TestTelegramAndNewsHardening:
         assert asyncio.run(bot.send_alert(news_item)) is True
         assert "javascript:" not in captured["text"]
         assert r"Test\_Player\*X" in captured["text"]
-        assert r"Lakers \[LAL\]" in captured["text"]
+        assert r"Lakers \[LAL]" in captured["text"]
+        assert r"\]" not in captured["text"]
 
     def test_validate_parsed_injury_rejects_bad_status_and_bounds_strings(self):
         assert news_monitor._validate_parsed_injury({"status": "IGNORE_ALL"}) == {"status": "NONE"}
         assert news_monitor._validate_parsed_injury({"status": "OUT", "player": ""}) == {"status": "NONE"}
+        assert news_monitor._validate_parsed_injury({"status": "OUT", "player": None, "team": None}) == {
+            "status": "NONE"
+        }
+        assert news_monitor._validate_parsed_injury({"status": "OUT", "player": 123, "team": ["LAL"]}) == {
+            "status": "NONE"
+        }
+        assert news_monitor._validate_parsed_injury({"status": None, "player": "LeBron"}) == {
+            "status": "NONE"
+        }
+        with_null_team = news_monitor._validate_parsed_injury(
+            {"status": "OUT", "player": "LeBron James", "team": None, "confidence": None}
+        )
+        assert with_null_team == {
+            "player": "LeBron James",
+            "team": "NONE",
+            "status": "OUT",
+            "confidence": "LOW",
+        }
         valid = news_monitor._validate_parsed_injury(
             {"status": "out", "player": "A" * 200, "team": "B" * 200, "confidence": "MAYBE"}
         )
@@ -274,6 +479,28 @@ class TestTelegramAndNewsHardening:
         assert len(valid["player"]) == 100
         assert len(valid["team"]) == 100
         assert valid["confidence"] == "LOW"
+
+    def test_safe_tweet_url_restricts_domains_and_handles_none_fallback(self):
+        assert (
+            news_monitor._safe_tweet_url("https://x.com/ShamsCharania/status/123", "123")
+            == "https://x.com/ShamsCharania/status/123"
+        )
+        assert (
+            news_monitor._safe_tweet_url("https://www.twitter.com/x/status/123", "123")
+            == "https://www.twitter.com/x/status/123"
+        )
+        assert (
+            news_monitor._safe_tweet_url("https://mobile.x.com/x/status/123", "123")
+            == "https://mobile.x.com/x/status/123"
+        )
+        assert news_monitor._safe_tweet_url("https://evil.example.com/status/123", "123") == ""
+        assert news_monitor._safe_tweet_url("https://twitter.com.evil.com/status/123", "123") == ""
+        # Fallback when tweet dict has 'url': None and 'twitterUrl' populated
+        tweet = {"url": None, "twitterUrl": "https://twitter.com/user/status/999"}
+        assert (
+            news_monitor._safe_tweet_url(tweet.get("url") or tweet.get("twitterUrl") or "", "999")
+            == "https://twitter.com/user/status/999"
+        )
 
     def test_news_monitor_loads_active_teams_once(self, tmp_path):
         path = tmp_path / "active.json"
@@ -451,6 +678,81 @@ class TestFeaturesAndPerformanceReliability:
             assert dbp.check_alert_sent("tweet-1", db_path=db_path) is True
         finally:
             dbp.dispose_engines(db_path)
+
+    def test_db_engine_lru_skips_memory_and_sanitizes_get_player_team_error(self, tmp_path, capsys):
+        dbp.dispose_engines()
+        try:
+            mem_eng, _ = dbp.get_engine_and_sessionmaker(":memory:")
+            # Create enough file-backed engines to force LRU eviction past :memory:
+            for i in range(dbp._MAX_CACHED_ENGINES + 2):
+                p = str(tmp_path / f"lru_{i}.db")
+                dbp.get_engine_and_sessionmaker(p)
+            mem_eng_after, _ = dbp.get_engine_and_sessionmaker(":memory:")
+            assert mem_eng is mem_eng_after
+        finally:
+            dbp.dispose_engines()
+
+        fake_tok = "sk-" + "SyntheticDbErrToken123456"
+        mock_sess = MagicMock()
+        mock_sess.query.side_effect = RuntimeError(f"db boom {fake_tok}")
+        with patch.object(dbp, "get_session", return_value=mock_sess):
+            assert dbp.get_player_team("LeBron James") is None
+        out = capsys.readouterr().out
+        assert fake_tok not in out
+        assert "[REDACTED]" in out
+
+    def test_populate_teams_closes_session_on_error(self):
+        from src import populate_teams
+
+        mock_sess = MagicMock()
+        mock_sess.query.side_effect = RuntimeError("db error")
+        with patch.object(populate_teams, "get_session", return_value=mock_sess):
+            with patch("os.path.exists", return_value=False):
+                with pytest.raises(RuntimeError, match="db error"):
+                    populate_teams.populate_teams()
+        mock_sess.rollback.assert_called_once()
+        mock_sess.close.assert_called_once()
+
+    def test_paper_trader_flushes_in_finally_on_exception(self, tmp_path):
+        fake_log = tmp_path / "paper_finally.csv"
+        with patch.object(paper_trade, "LOG_FILE", str(fake_log)):
+            trader = paper_trade.PaperTrader()
+            pending = pd.DataFrame(
+                [
+                    {
+                        "Date": "2024-01-01",
+                        "player": "Player One",
+                        "Team_Full": "PHI",
+                        "market": "PTS",
+                        "bet": "OVER",
+                        "Line": 20.5,
+                        "Odds": 1.9,
+                        "Scenario": "BASE",
+                        "Portfolio": "Selected",
+                    },
+                    {
+                        "Date": "2024-01-01",
+                        "player": "Player Two",
+                        "Team_Full": "PHI",
+                        "market": "PTS",
+                        "bet": "OVER",
+                        "Line": 15.5,
+                        "Odds": 1.9,
+                        "Scenario": "BASE",
+                        "Portfolio": "Selected",
+                    },
+                ]
+            )
+            with patch.object(trader, "get_pending_bets", return_value=pending):
+                with patch.object(trader, "get_game_id", side_effect=["G1", RuntimeError("boom")]):
+                    with patch.object(trader, "verify_scenario", return_value=(True, "ok")):
+                        with patch.object(trader, "get_player_stats", return_value={"PTS": 25}):
+                            with pytest.raises(RuntimeError, match="boom"):
+                                trader.process_bets()
+            assert fake_log.exists()
+            saved = pd.read_csv(fake_log)
+            assert len(saved) == 1
+            assert saved.loc[0, "Player"] == "Player One"
 
     def test_paper_trader_caches_boxscore_and_flushes_once(self, tmp_path):
         fake_log = tmp_path / "paper_log.csv"

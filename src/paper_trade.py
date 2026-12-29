@@ -259,81 +259,82 @@ class PaperTrader:
         print(f"Processing {len(pending)} pending bets...")
         
         # Group by date to minimize API calls
-        for date, group in pending.groupby('Date'):
-            print(f"\nProcessing {date}...")
-            
-            # Check if games are finished (simple check: is date before today?)
-            # In real usage, we'd check game status
-            today = datetime.now().strftime('%Y-%m-%d')
-            if date >= today:
-                print(f"  Skipping {date} (Game not finished/future)")
-                continue
-            
-            for idx, row in group.iterrows():
-                player = row['player']
-                team = row['Team_Full'] if 'Team_Full' in row else row['team'] # Handle different CSV formats
-                market = row['market']
-                line = float(row['Line'])
-                bet_type = row['bet'] # OVER/UNDER
-                odds = float(row['Odds'])
-                scenario = row['Scenario']
-                portfolio = row['Portfolio']
+        try:
+            for date, group in pending.groupby('Date'):
+                print(f"\nProcessing {date}...")
                 
-                # 1. Validate Data
-                if pd.isna(team) or pd.isna(date):
-                    print(f"  ⚠️  Skipping row with missing Team/Date: {player}")
+                # Check if games are finished (simple check: is date before today?)
+                # In real usage, we'd check game status
+                today = datetime.now().strftime('%Y-%m-%d')
+                if date >= today:
+                    print(f"  Skipping {date} (Game not finished/future)")
                     continue
-                    
-                # 1. Get Game ID
-                game_id = self.get_game_id(team, date)
-                if not game_id:
-                    print(f"  ⚠️  Game not found for {team} on {date}")
-                    continue
-                    
-                # 2. Verify Scenario
-                if pd.isna(scenario) or not isinstance(scenario, str):
-                    print(f"  ⚠️  Invalid scenario for {player}: {scenario}")
-                    continue
-                    
-                condition_met, reason = self.verify_scenario(scenario, game_id, None, None)
-                if not condition_met:
-                    print(f"  ⚪ VOID: {player} ({scenario}) - {reason}")
-                    self.log_bet(row, 'VOID', 0, 0, reason, portfolio, flush=False)
-                    continue
-                    
-                # 3. Get Actual Stats
-                stats = self.get_player_stats(game_id, player)
-                if not stats:
-                    print(f"  ⚪ VOID: {player} DNP")
-                    self.log_bet(row, 'VOID', 0, 0, "Player DNP", portfolio, flush=False)
-                    continue
-                    
-                actual = stats.get(market, 0)
                 
-                # 4. Grade Bet
-                result = 'LOSS'
-                pnl = 0
-                
-                if bet_type == 'OVER':
-                    if actual > line: result = 'WIN'
-                    elif actual == line: result = 'PUSH'
-                elif bet_type == 'UNDER':
-                    if actual < line: result = 'WIN'
-                    elif actual == line: result = 'PUSH'
+                for idx, row in group.iterrows():
+                    player = row['player']
+                    team = row['Team_Full'] if 'Team_Full' in row else row['team'] # Handle different CSV formats
+                    market = row['market']
+                    line = float(row['Line'])
+                    bet_type = row['bet'] # OVER/UNDER
+                    odds = float(row['Odds'])
+                    scenario = row['Scenario']
+                    portfolio = row['Portfolio']
                     
-                # 5. Calculate PnL
-                bankroll = self.bankroll_A if portfolio == 'Selected' else self.bankroll_B
-                stake = max(MIN_STAKE, bankroll * STAKE_PCT)
-                
-                if result == 'WIN':
-                    pnl = stake * (odds - 1)
-                elif result == 'LOSS':
-                    pnl = -stake
-                
-                print(f"  {result}: {player} {market} {actual} vs {line} ({scenario})")
-                self.log_bet(row, result, pnl, actual, reason, portfolio, flush=False)
-
-        self.flush_log()
+                    # 1. Validate Data
+                    if pd.isna(team) or pd.isna(date):
+                        print(f"  ⚠️  Skipping row with missing Team/Date: {player}")
+                        continue
+                        
+                    # 1. Get Game ID
+                    game_id = self.get_game_id(team, date)
+                    if not game_id:
+                        print(f"  ⚠️  Game not found for {team} on {date}")
+                        continue
+                        
+                    # 2. Verify Scenario
+                    if pd.isna(scenario) or not isinstance(scenario, str):
+                        print(f"  ⚠️  Invalid scenario for {player}: {scenario}")
+                        continue
+                        
+                    condition_met, reason = self.verify_scenario(scenario, game_id, None, None)
+                    if not condition_met:
+                        print(f"  ⚪ VOID: {player} ({scenario}) - {reason}")
+                        self.log_bet(row, 'VOID', 0, 0, reason, portfolio, flush=False)
+                        continue
+                        
+                    # 3. Get Actual Stats
+                    stats = self.get_player_stats(game_id, player)
+                    if not stats:
+                        print(f"  ⚪ VOID: {player} DNP")
+                        self.log_bet(row, 'VOID', 0, 0, "Player DNP", portfolio, flush=False)
+                        continue
+                        
+                    actual = stats.get(market, 0)
+                    
+                    # 4. Grade Bet
+                    result = 'LOSS'
+                    pnl = 0
+                    
+                    if bet_type == 'OVER':
+                        if actual > line: result = 'WIN'
+                        elif actual == line: result = 'PUSH'
+                    elif bet_type == 'UNDER':
+                        if actual < line: result = 'WIN'
+                        elif actual == line: result = 'PUSH'
+                        
+                    # 5. Calculate PnL
+                    bankroll = self.bankroll_A if portfolio == 'Selected' else self.bankroll_B
+                    stake = max(MIN_STAKE, bankroll * STAKE_PCT)
+                    
+                    if result == 'WIN':
+                        pnl = stake * (odds - 1)
+                    elif result == 'LOSS':
+                        pnl = -stake
+                    
+                    print(f"  {result}: {player} {market} {actual} vs {line} ({scenario})")
+                    self.log_bet(row, result, pnl, actual, reason, portfolio, flush=False)
+        finally:
+            self.flush_log()
 
     def flush_log(self):
         """Persist trading log to disk once after batch processing."""
